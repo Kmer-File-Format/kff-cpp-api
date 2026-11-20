@@ -52,6 +52,8 @@ code that handled the errors must be updated (see "Changed").
 - Minimizers of more than 255 nucleotides were read and written with a wrong size.
 - Closing a section twice, or using it after its close, dereferenced a null pointer.
 - The copy of the sections counted the blocks on 32 bits.
+- A file discarded because of an open section stayed on the disk when its last writings failed
+  (full disk).
 
 ### Added
 - `examples/`: four programs (writing, high level reading by kmer and by block, low level
