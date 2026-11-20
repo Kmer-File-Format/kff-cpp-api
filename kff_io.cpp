@@ -1978,8 +1978,25 @@ uint64_t Kff_reader::next_block(uint8_t* & sequence, uint8_t* & data) {
 		return 0;
 	}
 
+	// Rest of a block whose first kmers were returned by next_kmer()
+	if (this->remaining_kmers > 0) {
+		const uint64_t nb_kmers = this->remaining_kmers;
+		const uint64_t first_kmer = this->current_seq_kmers - nb_kmers;
+		const uint64_t nb_nucleotides = nb_kmers + this->k - 1;
+		// Right aligned sequences: padding nucleotides at the beginning of the first byte
+		const uint64_t block_padding = (4 - this->current_seq_nucleotides % 4) % 4;
+		const uint64_t padding = (4 - nb_nucleotides % 4) % 4;
+		memset(sequence, 0, bytes_from_bit_array(2, nb_nucleotides));
+		copy_nucleotides(sequence, padding, this->block_buffer.data(), block_padding + first_kmer, nb_nucleotides);
+		const uint64_t data_bytes = nb_kmers * this->data_size;
+		if (data_bytes > 0)
+			memcpy(data, this->block_buffer.data() + this->current_seq_bytes + first_kmer * this->data_size, data_bytes);
+		this->remaining_kmers = 0;
+		this->end_of_block();
+		return nb_kmers;
+	}
+
 	uint64_t nb_kmers = current_section->read_compacted_sequence(sequence, data);
-	this->remaining_kmers = 0;
 	this->end_of_block();
 	return nb_kmers;
 }
