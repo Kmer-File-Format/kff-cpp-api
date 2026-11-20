@@ -19,20 +19,6 @@ static_assert(std::is_base_of<kff::Error, kff::UsageError>::value, "UsageError i
 
 namespace {
 
-/** Captures what is written on std::cout and std::cerr during its life */
-class CapturedOutputs {
-public:
-	std::ostringstream out, err;
-	CapturedOutputs() : old_out(std::cout.rdbuf(out.rdbuf())), old_err(std::cerr.rdbuf(err.rdbuf())) {}
-	~CapturedOutputs() {
-		std::cout.rdbuf(old_out);
-		std::cerr.rdbuf(old_err);
-	}
-private:
-	std::streambuf * old_out;
-	std::streambuf * old_err;
-};
-
 /** Message of the exception of type E thrown by f, "" if f does not throw it */
 template <typename E, typename F>
 std::string message_of(F f) {

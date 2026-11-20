@@ -111,7 +111,10 @@ public:
 	unsigned long next_free;
 	bool delete_on_destruction;
 
-	bool tmp_closed;	
+	bool tmp_closed;
+	// A section opened for writing is not closed yet: no other section can be opened, and the
+	// file cannot be closed (it is discarded if it is destroyed in this state)
+	bool section_open = false;
 
 	/**
 	 * Read encoding from file and save it to the public argument "encoding".

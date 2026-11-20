@@ -2,6 +2,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -254,6 +255,7 @@ void Kff_file::open(string mode) {
 	}
 
 	this->tmp_closed = false;
+	this->section_open = false;
 	this->header_over = false;
 	this->indexed = false;
 	this->footer = nullptr;
@@ -325,6 +327,14 @@ void Kff_file::open(string mode) {
 }
 
 void Kff_file::close(bool write_buffer) {
+	if (this->is_writer and this->section_open) {
+		// The file stays open: the caller can close the section, then the file
+		if (write_buffer)
+			throw_usage_error(this, "a section is still open: close it before closing the file");
+		// The section is discarded with the file
+		this->section_open = false;
+	}
+
 	if (this->is_writer) {
 		try {
 			// File closed just after its fixed header (signature, version, encoding, flags):
@@ -391,7 +401,16 @@ Kff_file::~Kff_file() {
 	// A destructor cannot throw: the error of the closing is reported on stderr, as the last
 	// way to report it. Calling close() before the destruction gives the error as an exception.
 	try {
-		this->close();
+		if (this->is_writer and this->section_open) {
+			// A section was not closed (forgotten, or an exception left it): the file is not
+			// finished, it is discarded. The error is reported if no exception reports it.
+			const bool unwinding = std::uncaught_exceptions() > 0;
+			this->close(false);
+			if (not unwinding)
+				cerr << "kff-cpp-api: " << this->filename << ": a section was not closed, the unfinished file is deleted" << endl;
+		} else {
+			this->close();
+		}
 	} catch (const std::exception & e) {
 		cerr << "kff-cpp-api: error when the destructor closes the file: " << e.what() << endl;
 	}
@@ -984,6 +1003,8 @@ char Kff_file::read_section_type() {
 
 Section::Section(Kff_file * file) {
 	this->file = file;
+	if (file->is_writer and file->section_open)
+		throw_usage_error(file, "a section is already open: close it before opening another one");
 
 	if (not file->header_over and file->footer_discovery_ended) {
 		file->complete_header();
@@ -993,7 +1014,20 @@ Section::Section(Kff_file * file) {
 }
 
 void Section::close() {
+	if (this->file != nullptr and this->file->is_writer)
+		this->file->section_open = false;
 	this->file = nullptr;
+}
+
+
+/* Error of a section used after its close() */
+[[noreturn]] KFF_COLD static void throw_closed_section() {
+	throw kff::UsageError("kff-cpp-api: use of a section after its close()");
+}
+
+static KFF_ALWAYS_INLINE void check_not_closed(const Section * section) {
+	if (section->file == nullptr)
+		throw_closed_section();
 }
 
 
@@ -1029,10 +1063,12 @@ Section_GV::Section_GV(Kff_file * file) : Section(file) {
 			file->register_position('v');
 		char type = 'v';
 		this->file->write((uint8_t *)&type, 1);
+		file->section_open = true;
 	}
 }
 
 void Section_GV::write_var(const string & var_name, uint64_t value) {
+	check_not_closed(this);
 	// The name is written as a C string: a null character would end it
 	if (var_name.find('\0') != string::npos)
 		throw_usage_error(this->file, "invalid name of variable (null character): \"" + var_name.substr(0, var_name.find('\0')) + "...\"");
@@ -1097,6 +1133,8 @@ void Section_GV::copy(Kff_file * file) {
 }
 
 void Section_GV::close() {
+	if (this->file == nullptr)
+		return;
 	if (file->is_writer) {
 		uint8_t buff[8];
 		// write the number of block values
@@ -1121,6 +1159,8 @@ Section_Index::Section_Index(Kff_file * file) : Section(file) {
 	uint8_t buff[8];
 
 	this->next_index = 0;
+	if (file->is_writer)
+		file->section_open = true;
 
 	if (this->file->is_reader) {
 		this->file->read((uint8_t *)&type, 1);
@@ -1176,6 +1216,8 @@ void Section_Index::set_next_index(int64_t index) {
 // }
 
 void Section_Index::close() {
+	if (this->file == nullptr)
+		return;
 	if (this->file->is_writer) {
 		uint8_t buff[8];
 		// Section header
@@ -1339,6 +1381,7 @@ Section_Raw::Section_Raw(Kff_file * file) : Section(file){
 		// Type and number of blocks (written by close())
 		uint8_t header[1 + 8] = {'r'};
 		this->file->write(header, sizeof(header));
+		file->section_open = true;
 	}
 }
 
@@ -1357,6 +1400,7 @@ uint32_t Section_Raw::read_section_header() {
 }
 
 void Section_Raw::write_compacted_sequence(uint8_t* seq, uint64_t seq_size, uint8_t * data_array) {
+	check_not_closed(this);
 	check_block_size(this->file, seq_size, this->k, this->max, this->nb_kmers_bytes);
 	uint64_t nb_kmers = seq_size - k + 1;
 	uint64_t seq_bytes_needed = (seq_size + 3) / 4;
@@ -1390,6 +1434,7 @@ void Section_Raw::write_compacted_sequence(uint8_t* seq, uint64_t seq_size, uint
 }
 
 uint64_t Section_Raw::read_compacted_sequence(uint8_t* seq, uint8_t* data) {
+	check_not_closed(this);
 	// Usual case: the whole block is in the read cache of the file
 	const uint8_t * block = cached_bytes(this->file, this->nb_kmers_bytes);
 	if (block != nullptr) {
@@ -1434,6 +1479,7 @@ uint64_t Section_Raw::read_compacted_sequence(uint8_t* seq, uint8_t* data) {
 
 
 uint64_t Section_Raw::read_compacted_sequence(uint8_t* seq_data) {
+	check_not_closed(this);
 	// Usual case: the whole block is in the read cache of the file
 	const uint8_t * block = cached_bytes(this->file, this->nb_kmers_bytes);
 	if (block != nullptr) {
@@ -1495,6 +1541,7 @@ void Section_Raw::copy(Kff_file * file) {
 
 
 void Section_Raw::jump_sequence() {
+	check_not_closed(this);
 	uint8_t buff[8];
 	uint64_t nb_kmers_in_block = 1;
 	// 1 - Read the number of kmers in the sequence
@@ -1515,6 +1562,8 @@ void Section_Raw::jump_sequence() {
 
 
 void Section_Raw::close() {
+	if (this->file == nullptr)
+		return;
 	if (this->file->is_writer) {
 		uint8_t buff[8];
 		store_big_endian(buff, 8, this->nb_blocks);
@@ -1575,6 +1624,7 @@ Section_Minimizer::Section_Minimizer(Kff_file * file) : Section(file) {
 			const std::vector<uint8_t> zeros(this->nb_bytes_mini + 8, 0);
 			this->file->write(zeros.data(), zeros.size());
 		}
+		file->section_open = true;
 	}
 }
 
@@ -1604,6 +1654,7 @@ Section_Minimizer& Section_Minimizer::operator= ( Section_Minimizer && sm) {
 }
 
 void Section_Minimizer::write_minimizer(uint8_t * minimizer) {
+	check_not_closed(this);
 	this->file->write_at(minimizer, this->nb_bytes_mini, this->beginning+1);
 
 	// uint64_t pos = file->fs.tellp();
@@ -1632,6 +1683,7 @@ uint32_t Section_Minimizer::read_section_header() {
 }
 
 void Section_Minimizer::write_compacted_sequence_without_mini(uint8_t* seq, uint64_t seq_size, uint64_t mini_pos, uint8_t * data_array) {
+	check_not_closed(this);
 	// seq_size nucleotides without the minimizer, seq_size + m with it
 	check_block_size(this->file, seq_size + this->m, this->k, this->max, this->nb_kmers_bytes);
 	check_mini_pos_to_write(this->file, mini_pos, seq_size + this->m, this->m);
@@ -1672,6 +1724,7 @@ void Section_Minimizer::write_compacted_sequence_without_mini(uint8_t* seq, uint
 }
 
 uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq, uint8_t* data, uint64_t & mini_pos) {
+	check_not_closed(this);
 	// Usual case: the whole block is in the read cache of the file
 	const uint8_t * block = cached_bytes(this->file, this->nb_kmers_bytes + this->mini_pos_bytes);
 	if (block != nullptr) {
@@ -1722,6 +1775,7 @@ uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq, u
 }
 
 uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq_data, uint64_t & mini_pos) {
+	check_not_closed(this);
 	// Usual case: the whole block is in the read cache of the file
 	const uint8_t * block = cached_bytes(this->file, this->nb_kmers_bytes + this->mini_pos_bytes);
 	if (block != nullptr) {
@@ -1790,6 +1844,7 @@ void Section_Minimizer::copy(Kff_file * file) {
 }
 
 void Section_Minimizer::jump_sequence() {
+	check_not_closed(this);
 	uint64_t nb_kmers_in_block = 1;
 	uint8_t buff[8];
 	// 1 - Read the number of kmers in the sequence
@@ -1850,6 +1905,7 @@ static void remove_minimizer(uint8_t * no_mini, const uint8_t * seq, uint64_t se
 
 
 void Section_Minimizer::write_compacted_sequence (uint8_t* seq, uint64_t seq_size, uint64_t mini_pos, uint8_t * data_array) {
+	check_not_closed(this);
 	check_block_size(this->file, seq_size, this->k, this->max, this->nb_kmers_bytes);
 	check_mini_pos_to_write(this->file, mini_pos, seq_size, this->m);
 	const uint64_t no_mini_size = seq_size - m;
@@ -1957,6 +2013,8 @@ uint64_t Section_Minimizer::read_compacted_sequence(uint8_t* seq_data) {
 }
 
 void Section_Minimizer::close() {
+	if (this->file == nullptr)
+		return;
 	if (file->is_writer) {
 		uint8_t tmp[8];
 		store_big_endian(tmp, 8, this->nb_blocks);
