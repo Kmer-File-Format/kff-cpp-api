@@ -637,6 +637,10 @@ private:
 	std::vector<uint8_t> nucleotide_buffer;
 
 	uint32_t read_section_header();
+	// Bodies of the two read_compacted_sequence_without_mini(), inlined in the functions that
+	// read the blocks with their minimizer
+	inline uint64_t read_without_mini(uint8_t* seq, uint8_t* data, uint64_t & mini_pos);
+	inline uint64_t read_without_mini(uint8_t* seq_data, uint64_t & mini_pos);
 
 public:
 	/** Size of the minimizer, in nucleotides. */

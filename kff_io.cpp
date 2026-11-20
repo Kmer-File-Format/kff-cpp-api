@@ -1726,7 +1726,7 @@ void Section_Minimizer::write_compacted_sequence_without_mini(const uint8_t * se
 	this->nb_blocks += 1;
 }
 
-uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq, uint8_t* data, uint64_t & mini_pos) {
+KFF_ALWAYS_INLINE uint64_t Section_Minimizer::read_without_mini(uint8_t* seq, uint8_t* data, uint64_t & mini_pos) {
 	check_not_closed(this);
 	// Usual case: the whole block is in the read cache of the file
 	const uint8_t * block = cached_bytes(this->file, this->nb_kmers_bytes + this->mini_pos_bytes);
@@ -1776,7 +1776,7 @@ uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq, u
 	return nb_kmers_in_block;
 }
 
-uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq_data, uint64_t & mini_pos) {
+KFF_ALWAYS_INLINE uint64_t Section_Minimizer::read_without_mini(uint8_t* seq_data, uint64_t & mini_pos) {
 	check_not_closed(this);
 	// Usual case: the whole block is in the read cache of the file
 	const uint8_t * block = cached_bytes(this->file, this->nb_kmers_bytes + this->mini_pos_bytes);
@@ -1820,6 +1820,14 @@ uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq_da
 
 	this->remaining_blocks -= 1;
 	return nb_kmers_in_block;
+}
+
+uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq, uint8_t* data, uint64_t & mini_pos) {
+	return this->read_without_mini(seq, data, mini_pos);
+}
+
+uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq_data, uint64_t & mini_pos) {
+	return this->read_without_mini(seq_data, mini_pos);
 }
 
 void Section_Minimizer::copy(Kff_file * file) {
@@ -1976,7 +1984,7 @@ void Section_Minimizer::add_minimizer(uint64_t nb_kmer, uint8_t * seq, uint64_t 
 uint64_t Section_Minimizer::read_compacted_sequence(uint8_t* seq, uint8_t* data) {
 	// Read the block
 	uint64_t mini_pos;
-	uint64_t nb_kmers_in_block = this->read_compacted_sequence_without_mini(seq, data, mini_pos);
+	uint64_t nb_kmers_in_block = this->read_without_mini(seq, data, mini_pos);
 	this->add_minimizer(nb_kmers_in_block, seq, mini_pos);
 	
 	return nb_kmers_in_block;
@@ -1985,7 +1993,7 @@ uint64_t Section_Minimizer::read_compacted_sequence(uint8_t* seq, uint8_t* data)
 uint64_t Section_Minimizer::read_compacted_sequence(uint8_t* seq_data) {
 	// Read the block
 	uint64_t mini_pos;
-	uint64_t nb_kmers_in_block = this->read_compacted_sequence_without_mini(seq_data, mini_pos);
+	uint64_t nb_kmers_in_block = this->read_without_mini(seq_data, mini_pos);
 	
 	// Determine the number of new bytes needed for minimizer insertion
 	uint64_t seq_size_nucls = k - m + nb_kmers_in_block - 1;
