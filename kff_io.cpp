@@ -161,6 +161,10 @@ static void copy_nucleotides(uint8_t * dst, uint64_t dst_pos, const uint8_t * sr
 
 // ----- Open / Close functions -----
 
+// Signature, version (2 bytes), encoding, uniqueness and canonicity: the header before the size of
+// the metadata
+static const uint64_t FIXED_HEADER_SIZE = 8;
+
 Kff_file::Kff_file(const string filename, const string mode) {
 	// Variable init
 	this->filename = filename;
@@ -238,7 +242,7 @@ void Kff_file::open(string mode) {
 							0 /*uniqueness*/, 0 /*canonicity*/
 						};
 
-		this->write(buff, 8);
+		this->write(buff, FIXED_HEADER_SIZE);
 
 		this->indexed = true;
 		this->end_position = 0;
@@ -296,6 +300,11 @@ void Kff_file::open(string mode) {
 void Kff_file::close(bool write_buffer) {
 	if (this->is_writer) {
 		try {
+			// File closed just after its fixed header (signature, version, encoding, flags):
+			// the header is completed with empty metadata. The bytes that the caller wrote
+			// directly with write() are left as they are.
+			if (not this->header_over and this->current_position == FIXED_HEADER_SIZE)
+				this->complete_header();
 			// Write the index
 			if (this->indexed)
 				this->write_footer();
@@ -1873,7 +1882,9 @@ Kff_reader::~Kff_reader() {
 
 void Kff_reader::read_until_first_section_block() {
 	while (current_section == NULL or remaining_blocks == 0) {
-		if (this->file->tellp() == this->file->end_position) {
+		// Jump over the metadata before the first section (the end can be just after them)
+		this->file->complete_header();
+		if (this->file->tellp() >= this->file->end_position) {
 			break;
 		}
 

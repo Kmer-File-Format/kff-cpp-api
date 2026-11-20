@@ -200,3 +200,29 @@ TEST_CASE("header: smallest valid file, without section nor footer") {
 	Kff_reader reader(dir.file("small.kff"));
 	CHECK(!reader.has_next());
 }
+
+TEST_CASE("header: a file without index nor section is written complete") {
+	TempDir dir;
+	const uint8_t encoding[4] = {3, 2, 1, 0};
+	const Bytes metadata = {'m', 'e', 't', 'a'};
+	struct Case { std::string name; bool metadata; };
+	for (const Case & c : {Case{"empty.kff", false}, Case{"meta.kff", true}}) {
+		const std::string name = dir.file(c.name);
+		{
+			Kff_file file(name, "w");
+			file.set_indexation(false);
+			file.write_encoding(3, 2, 1, 0);
+			if (c.metadata)
+				file.write_metadata(metadata.size(), metadata.data());
+			file.close();
+		}
+		Bytes expected = header_bytes(encoding, false, false, c.metadata ? metadata : Bytes());
+		expected += Bytes{'K', 'F', 'F'};
+		CHECK_EQ(read_file(name), expected);
+
+		Kff_file file(name, "r");
+		CHECK_EQ(file.metadata_size, (uint32_t)(c.metadata ? 4 : 0));
+		Kff_reader reader(name);
+		CHECK(!reader.has_next());
+	}
+}
