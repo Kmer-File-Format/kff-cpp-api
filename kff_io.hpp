@@ -13,6 +13,8 @@
 #include <fstream>
 #include <unordered_map>
 #include <map>
+#include <stdexcept>
+#include <string>
 #include <vector>
 #include <cstdint>
 
@@ -35,6 +37,52 @@ using uint = unsigned long;
 // Former names of the version of the format, kept for the existing code
 #define KFF_VERSION_MAJOR KFF_FORMAT_VERSION_MAJOR
 #define KFF_VERSION_MINOR KFF_FORMAT_VERSION_MINOR
+
+
+/**
+ * Errors of the library.
+ *
+ * Every error is reported by an exception derived from kff::Error, itself derived from
+ * std::runtime_error: catch kff::Error to handle them all. The message (what()) starts with the
+ * name of the file concerned. The library never stops the program and never writes on the
+ * standard output or error, with one exception: a destructor cannot throw, so the destructor of
+ * Kff_file reports on stderr the error of the closing it does when close() was not called.
+ */
+namespace kff {
+
+/** Base class of all the exceptions thrown by the library. */
+class Error : public std::runtime_error {
+public:
+	explicit Error(const std::string & message) : std::runtime_error(message) {}
+};
+
+/**
+ * The content of the file is not valid KFF: missing signature, newer version of the format,
+ * invalid encoding, unknown section type, value out of the bounds of the format, truncated
+ * file...
+ */
+class FormatError : public Error {
+public:
+	explicit FormatError(const std::string & message) : Error(message) {}
+};
+
+/** The system could not open, create, read or write the file. */
+class IoError : public Error {
+public:
+	explicit IoError(const std::string & message) : Error(message) {}
+};
+
+/**
+ * The library was used in a way it does not allow: reading a file opened for writing, metadata
+ * written after a section, missing variable before a section, sequence shorter than k, section
+ * left open...
+ */
+class UsageError : public Error {
+public:
+	explicit UsageError(const std::string & message) : Error(message) {}
+};
+
+} // namespace kff
 
 class Section_GV;
 class Section_Raw;
@@ -196,7 +244,9 @@ public:
 	 * This function is automatically called on write events if the file has been temporarily closed.
 	 */
 	void reopen();
-	
+	/** Creates the file on disk in writing mode (the first time the buffer is saved). */
+	void create_file();
+
 
 	// --- Index related ---
 
@@ -673,6 +723,7 @@ public:
 	bool next_kmer(uint8_t* & sequence, uint8_t* & data);
 
 	uint64_t get_var(std::string name);
+	bool has_var(const std::string & name) const;
 	uint8_t * get_encoding();
 };
 
