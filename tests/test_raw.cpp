@@ -253,3 +253,49 @@ TEST_CASE("raw: the README example") {
 	                        2, 0x24, 0x09, 0xc5, 0x01, 0x2f};
 	CHECK_EQ(slice(bytes, beginning, bytes.size() - 3), expected);
 }
+
+TEST_CASE("raw: copy the blocks not read yet") {
+	TempDir dir;
+	std::string source = dir.file("copy_rest_source.kff");
+	std::string copy = dir.file("copy_rest.kff");
+	Random rnd(26);
+	std::vector<Block> blocks;
+	{
+		Kff_file file(source, "w");
+		Section_GV sgv(&file);
+		sgv.write_var("k", 9);
+		sgv.write_var("max", 12);
+		sgv.write_var("data_size", 1);
+		sgv.close();
+		Section_Raw sr(&file);
+		for (int i = 0; i < 10; i++) {
+			blocks.push_back(random_block(rnd, 9, rnd.between(1, 12), 1));
+			Bytes seq = encode(blocks.back().sequence);
+			sr.write_compacted_sequence(seq.data(), blocks.back().sequence.size(), blocks.back().data.data());
+		}
+		sr.close();
+		file.close();
+	}
+	{
+		Kff_file in(source, "r");
+		Kff_file out(copy, "w");
+		Section_GV sgv(&in);
+		sgv.copy(&out);
+		Section_Raw sr(&in);
+		Bytes seq(10), data(12);
+		sr.read_compacted_sequence(seq.data(), data.data());
+		sr.read_compacted_sequence(seq.data(), data.data());
+		sr.copy(&out);
+		CHECK_EQ(sr.remaining_blocks, (uint64_t)0);
+		out.close();
+	}
+	Kff_file file(copy, "r");
+	Section_GV sgv(&file);
+	Section_Raw sr(&file);
+	CHECK_EQ(sr.nb_blocks, (uint64_t)8);
+	Bytes seq(10), data(12);
+	for (size_t i = 2; i < blocks.size(); i++) {
+		sr.read_compacted_sequence(seq.data(), data.data());
+		CHECK_EQ(decode(seq, blocks[i].sequence.size()), blocks[i].sequence);
+	}
+}

@@ -51,7 +51,9 @@ code that handled the errors must be updated (see "Changed").
   (chain of index sections that loops); the values read are checked and raise `kff::FormatError`.
 - Minimizers of more than 255 nucleotides were read and written with a wrong size.
 - Closing a section twice, or using it after its close, dereferenced a null pointer.
-- The copy of the sections counted the blocks on 32 bits.
+- `Section_Raw::copy()` and `Section_Minimizer::copy()` copied `nb_blocks` blocks even when some were
+  already read (they read past the section); they copy the blocks not read yet. They counted the
+  blocks on 32 bits.
 - A file discarded because of an open section stayed on the disk when its last writings failed
   (full disk).
 
