@@ -19,6 +19,25 @@ using namespace std;
 
 // ----- Errors -----
 
+// The functions that throw are kept out of the functions that check: the checks of the reading and
+// writing of the blocks stay small
+#if defined(__GNUC__)
+#define KFF_COLD __attribute__((noinline, cold))
+#else
+#define KFF_COLD
+#endif
+
+// The small functions of the reading and writing of the blocks are always inlined: "inline" alone
+// is a hint that the compiler did not follow anymore when this file grew (copy_bytes was called,
+// writings 10% slower)
+#if defined(__GNUC__)
+#define KFF_ALWAYS_INLINE inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define KFF_ALWAYS_INLINE __forceinline
+#else
+#define KFF_ALWAYS_INLINE inline
+#endif
+
 namespace {
 
 /* Reason given by the system for the last failure, as " (reason)", or "" when there is none */
@@ -37,15 +56,15 @@ string type_name(char type) {
 }
 
 /* Error in the content of the file at the given position */
-[[noreturn]] void throw_format_error(const Kff_file * file, uint64_t position, const string & what) {
+[[noreturn]] KFF_COLD void throw_format_error(const Kff_file * file, uint64_t position, const string & what) {
 	throw kff::FormatError(file->filename + ": byte " + to_string(position) + ": " + what);
 }
 
-[[noreturn]] void throw_usage_error(const Kff_file * file, const string & what) {
+[[noreturn]] KFF_COLD void throw_usage_error(const Kff_file * file, const string & what) {
 	throw kff::UsageError(file->filename + ": " + what);
 }
 
-[[noreturn]] void throw_io_error(const Kff_file * file, const string & what) {
+[[noreturn]] KFF_COLD void throw_io_error(const Kff_file * file, const string & what) {
 	throw kff::IoError(file->filename + ": " + what + system_reason());
 }
 
@@ -91,7 +110,7 @@ static void rightshift8(uint8_t * bitarray, size_t length, size_t bitshift);
 
 /* Value of the nb last nucleotides of a right aligned sequence (nb <= 32).
  * The padding bits are ignored. */
-static inline uint64_t load_nucleotides(const uint8_t * seq, uint64_t nb) {
+static KFF_ALWAYS_INLINE uint64_t load_nucleotides(const uint8_t * seq, uint64_t nb) {
 	uint64_t value = 0;
 	for (uint64_t i=0 ; i<(nb + 3) / 4 ; i++)
 		value = (value << 8) | seq[i];
@@ -99,7 +118,7 @@ static inline uint64_t load_nucleotides(const uint8_t * seq, uint64_t nb) {
 }
 
 /* Writes a value of nb nucleotides (nb <= 32) right aligned in (nb + 3) / 4 bytes. */
-static inline void store_nucleotides(uint8_t * seq, uint64_t nb, uint64_t value) {
+static KFF_ALWAYS_INLINE void store_nucleotides(uint8_t * seq, uint64_t nb, uint64_t value) {
 	for (uint64_t i=(nb + 3) / 4 ; i>0 ; i--) {
 		seq[i - 1] = (uint8_t)value;
 		value >>= 8;
@@ -107,7 +126,7 @@ static inline void store_nucleotides(uint8_t * seq, uint64_t nb, uint64_t value)
 }
 
 /* Left shift of nb nucleotides, 0 when all the bits are shifted out. */
-static inline uint64_t shift_nucleotides(uint64_t value, uint64_t nb) {
+static KFF_ALWAYS_INLINE uint64_t shift_nucleotides(uint64_t value, uint64_t nb) {
 	return nb >= 32 ? 0 : value << (2 * nb);
 }
 
@@ -615,7 +634,7 @@ uint8_t Kff_file::peek_byte() {
 }
 
 /* Error of a writing function called on a file that is not open for writing */
-[[noreturn]] static void throw_not_writable(const Kff_file * file) {
+[[noreturn]] KFF_COLD static void throw_not_writable(const Kff_file * file) {
 	throw_usage_error(file, file->is_reader ? "cannot write in a file opened for reading" : "cannot write in a closed file");
 }
 
@@ -726,19 +745,19 @@ void Kff_file::write_at(const uint8_t * bytes, unsigned long size, unsigned long
  * the current buffer (Kff_file::write() then enlarges the buffer or saves it on disk). The bytes
  * written there are added to the file by commit_write(), as Kff_file::write() does. A block of a
  * section is then written with one test instead of one call to write() per field. */
-static inline uint8_t * buffer_space(Kff_file * file, uint64_t size) {
+static KFF_ALWAYS_INLINE uint8_t * buffer_space(Kff_file * file, uint64_t size) {
 	if (file->is_writer and size <= file->buffer_size - file->next_free)
 		return file->file_buffer + file->next_free;
 	return nullptr;
 }
 
-static inline void commit_write(Kff_file * file, uint64_t size) {
+static KFF_ALWAYS_INLINE void commit_write(Kff_file * file, uint64_t size) {
 	file->next_free += size;
 	file->current_position += size;
 }
 
 /* memcpy of n bytes without a call to the library for the small sizes of the fields of a block */
-static inline void copy_bytes(uint8_t * dst, const uint8_t * src, uint64_t n) {
+static KFF_ALWAYS_INLINE void copy_bytes(uint8_t * dst, const uint8_t * src, uint64_t n) {
 	if (n > 16) {
 		memcpy(dst, src, n);
 	} else if (n >= 8) {
@@ -764,14 +783,14 @@ static inline void copy_bytes(uint8_t * dst, const uint8_t * src, uint64_t n) {
  * its read cache, nullptr otherwise (Kff_file::read() then reads them). The bytes used are
  * consumed by commit_read(), as Kff_file::read() does. A block of a section is then read with one
  * test instead of one call to read() per field. */
-static inline const uint8_t * cached_bytes(const Kff_file * file, uint64_t size) {
+static KFF_ALWAYS_INLINE const uint8_t * cached_bytes(const Kff_file * file, uint64_t size) {
 	if (file->is_reader and file->current_position >= file->read_cache_start and
 		file->current_position + size <= file->read_cache_start + file->read_cache_size)
 		return file->read_cache.data() + (file->current_position - file->read_cache_start);
 	return nullptr;
 }
 
-static inline void commit_read(Kff_file * file, uint64_t size) {
+static KFF_ALWAYS_INLINE void commit_read(Kff_file * file, uint64_t size) {
 	file->current_position += size;
 }
 
@@ -783,7 +802,7 @@ unsigned long Kff_file::tellp() {
 
 /* Error of a jump out of the file. In reading mode, the positions come from the content of the file:
  * the file is invalid. In writing mode, the caller asked for the position. */
-[[noreturn]] static void throw_out_of_file(const Kff_file * file, const string & where) {
+[[noreturn]] KFF_COLD static void throw_out_of_file(const Kff_file * file, const string & where) {
 	const string what = "jump " + where + " the file (" + to_string(file->file_size + file->next_free) + " bytes)";
 	if (file->is_reader)
 		throw_format_error(file, file->current_position, what);
@@ -1234,24 +1253,24 @@ static void check_section_variables(const Kff_file * file, char type, uint64_t k
 
 
 /* Number of kmers of a block read in the file: from 1 to max */
-[[noreturn]] static void throw_bad_nb_kmers(const Kff_file * file, uint64_t nb_kmers, uint64_t max) {
+[[noreturn]] KFF_COLD static void throw_bad_nb_kmers(const Kff_file * file, uint64_t nb_kmers, uint64_t max) {
 	throw_format_error(file, file->current_position, "block of " + to_string(nb_kmers)
 		+ " kmers, the section allows from 1 to max = " + to_string(max) + " kmers per block");
 }
 
-static inline void check_nb_kmers(const Kff_file * file, uint64_t nb_kmers, uint64_t max) {
+static KFF_ALWAYS_INLINE void check_nb_kmers(const Kff_file * file, uint64_t nb_kmers, uint64_t max) {
 	if (nb_kmers == 0 or nb_kmers > max)
 		throw_bad_nb_kmers(file, nb_kmers, max);
 }
 
 /* Position of the minimizer read in the file: the m nucleotides of the minimizer are in the
  * seq_size nucleotides of the sequence (seq_size >= m: k >= m and at least one kmer). */
-[[noreturn]] static void throw_bad_mini_pos(const Kff_file * file, uint64_t mini_pos, uint64_t seq_size, uint64_t m) {
+[[noreturn]] KFF_COLD static void throw_bad_mini_pos(const Kff_file * file, uint64_t mini_pos, uint64_t seq_size, uint64_t m) {
 	throw_format_error(file, file->current_position, "minimizer at position " + to_string(mini_pos)
 		+ " in a sequence of " + to_string(seq_size) + " nucleotides (m = " + to_string(m) + ")");
 }
 
-static inline void check_mini_pos(const Kff_file * file, uint64_t mini_pos, uint64_t seq_size, uint64_t m) {
+static KFF_ALWAYS_INLINE void check_mini_pos(const Kff_file * file, uint64_t mini_pos, uint64_t seq_size, uint64_t m) {
 	if (mini_pos > seq_size - m)
 		throw_bad_mini_pos(file, mini_pos, seq_size, m);
 }
