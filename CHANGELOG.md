@@ -40,8 +40,8 @@ code that handled the errors must be updated (see "Changed").
 - `Section_Minimizer::m` is a `uint64_t` (it was a `uint8_t`).
 - The shared library is named after the major and minor versions (`libkff.so.1.2`): the classes
   expose their members, so their layout changes between minor versions.
-- The field widths are computed with integers instead of `ceil(log2(double))`: same widths up to
-  2^49.
+- The field widths are computed with integers instead of `ceil(log2(double))`: the widths in
+  bytes are the same up to 2^56 (the bit counts differed from 2^49).
 
 ### Fixed
 - `Kff_reader::next_kmer()` lost the kmers of the last block of a file without footer (all but
