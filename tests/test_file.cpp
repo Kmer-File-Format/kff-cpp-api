@@ -45,7 +45,7 @@ TEST_CASE("file: large files are written through the buffer and read back") {
 	CHECK_EQ(file.footer->vars.at("first_index"), (uint64_t)expected.size());
 	Section_GV sgv(&file);
 	Section_Raw sr(&file);
-	CHECK_EQ(sr.beginning, (long)raw_position);
+	CHECK_EQ(sr.beginning, (int64_t)raw_position);
 	Bytes seq(40), data(100);
 	for (const Block & block : blocks) {
 		sr.read_compacted_sequence(seq.data(), data.data());
@@ -73,7 +73,7 @@ TEST_CASE("file: write_at on the disk part, the buffer part and across both") {
 			file.write(content.data() + pos, std::min<size_t>(1000, content.size() - pos));
 		CHECK(file.file_size > 0);  // part of the file is on disk
 		CHECK(file.next_free > 0);  // and part in the buffer
-		const unsigned long boundary = file.file_size;
+		const uint64_t boundary = file.file_size;
 		const Bytes patch = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
 		file.write_at(patch.data(), 16, 100);              // disk
 		file.write_at(patch.data(), 16, boundary - 8);     // across disk and buffer
@@ -83,7 +83,7 @@ TEST_CASE("file: write_at on the disk part, the buffer part and across both") {
 			content[boundary - 8 - 8 + i] = patch[i];
 			content[boundary + 1000 - 8 + i] = patch[i];
 		}
-		CHECK_EQ(file.tellp(), (unsigned long)(8 + content.size()));
+		CHECK_EQ(file.tellp(), (uint64_t)(8 + content.size()));
 		file.close();
 	}
 	Bytes bytes = read_file(name);
@@ -144,14 +144,14 @@ TEST_CASE("file: positions, jumps and reading past the end") {
 	}
 	Bytes bytes = read_file(name);
 	Kff_file file(name, "r");
-	CHECK_EQ(file.end_position, (unsigned long)(bytes.size() - 3));
+	CHECK_EQ(file.end_position, (uint64_t)(bytes.size() - 3));
 	file.jump_to(3, true);
-	CHECK_EQ(file.tellp(), (unsigned long)(bytes.size() - 3));
+	CHECK_EQ(file.tellp(), (uint64_t)(bytes.size() - 3));
 	uint8_t signature[3];
 	file.read(signature, 3);
 	CHECK(signature[0] == 'K' && signature[1] == 'F' && signature[2] == 'F');
 	file.jump(-10);
-	CHECK_EQ(file.tellp(), (unsigned long)(bytes.size() - 10));
+	CHECK_EQ(file.tellp(), (uint64_t)(bytes.size() - 10));
 	uint8_t buffer[16];
 	CHECK_THROWS_AS(file.read(buffer, 16), kff::FormatError);
 }

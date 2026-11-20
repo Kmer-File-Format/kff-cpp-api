@@ -101,14 +101,14 @@ class Kff_reader;
 class Kff_file {
 public:
 	std::fstream fs;
-	unsigned long current_position;
+	uint64_t current_position;
 
 	bool writing_started;
 	uint8_t * file_buffer;
-	unsigned long file_size;
-	unsigned long buffer_size;
-	unsigned long max_buffer_size;
-	unsigned long next_free;
+	uint64_t file_size;
+	uint64_t buffer_size;
+	uint64_t max_buffer_size;
+	uint64_t next_free;
 	bool delete_on_destruction;
 
 	bool tmp_closed;
@@ -129,21 +129,21 @@ public:
 	void write_footer();
 	void footer_discovery();
 	void index_discovery();
-	void read_index(long position);
+	void read_index(int64_t position);
 
 	// --- Read cache (reading mode) ---
 	// Cache of the part of the file stored on disk. Reads and jumps are done
 	// in memory, the stream is only used to refill the cache.
 	std::vector<uint8_t> read_cache;
 	// Position in the file of the first byte of the cache, and valid bytes
-	unsigned long read_cache_start = 0;
-	unsigned long read_cache_size = 0;
+	uint64_t read_cache_start = 0;
+	uint64_t read_cache_size = 0;
 	/** Reads size bytes at position from the file on disk */
-	void disk_read(uint8_t * bytes, unsigned long size, unsigned long position);
+	void disk_read(uint8_t * bytes, uint64_t size, uint64_t position);
 	/** Loads the cache from position */
-	void fill_read_cache(unsigned long position);
+	void fill_read_cache(uint64_t position);
 	/** Read path when the bytes are not all in the cache */
-	void read_uncached(uint8_t * bytes, unsigned long size);
+	void read_uncached(uint8_t * bytes, uint64_t size);
 	/** Byte at the current position (0 at the end of the file), the position is not changed */
 	uint8_t peek_byte();
 
@@ -159,7 +159,7 @@ public:
 	bool footer_discovery_ended;
 	bool index_discovery_ended;
 
-	unsigned long end_position;
+	uint64_t end_position;
 	
 	bool is_writer;
 	bool is_reader;
@@ -168,7 +168,7 @@ public:
 	std::vector<Section_Index *> index;
 
 	bool indexed;
-	std::map<long, char> section_positions;
+	std::map<int64_t, char> section_positions;
 
 	// encoding:        A:0  C:1 G:3 T:2
 	uint8_t encoding[4] = {0, 1, 3, 2};
@@ -185,13 +185,13 @@ public:
 	 * @param mode Opening mode of the file. w for writing, r for reading.
    *
 	 */
-	Kff_file(const std::string filename, const std::string mode);
+	Kff_file(const std::string & filename, const std::string & mode);
 	/** Reopen from the beginning the KFF file defined at the construction.
 	 * The opening mode can differ from the original one.
 	 * 
 	 * @param mode r for reading, w for writing (overwrite any previous file).
 	 */
-	void open(const std::string mode);
+	void open(const std::string & mode);
 	/**
 	 * Destroy properly a Kff object, closing the file behind it.
 	 */
@@ -210,33 +210,33 @@ public:
 	 * 
 	 * @return true if everything is ok.
 	 */
-	void read(uint8_t * bytes, unsigned long size);
+	void read(uint8_t * bytes, uint64_t size);
 	/** Writes size bytes into the file buffer. Written on disk if size > 1MB or on file closing.
 	 * @param bytes Bytes to write
 	 * @param Size in bytes to copy
 	 */
-	void write(const uint8_t * bytes, unsigned long size);
+	void write(const uint8_t * bytes, uint64_t size);
 	/** Writes size bytes at position and returns at the same position than initially.
 	 * @param bytes Bytes to write.
 	 * @param size Number of bytes to write
 	 * @param position Where to write in the file (will overwrite the previous data)
 	 */
-	void write_at(const uint8_t * bytes, unsigned long size, unsigned long position);
+	void write_at(const uint8_t * bytes, uint64_t size, uint64_t position);
 	/** Give the current position in the file
 	 * 
 	 * @return position from the beginning of the file.
 	 */
-	unsigned long tellp();
+	uint64_t tellp() const;
 	/** Relative jump. Can be negative.
 	 * @param size Number of bytes to jump
 	 **/
-	void jump(long size);
+	void jump(int64_t size);
 	/** Jump to a specific position in the file.
 	 * 
 	 * @param position Position to reach in the file.
 	 * @param from_end If true, position from the end of the file.
 	 */
-	void jump_to(unsigned long position, bool from_end=false);
+	void jump_to(uint64_t position, bool from_end=false);
 
 	/**
 	 * In writing mode, the KFF files are indexed by default.
@@ -282,7 +282,7 @@ public:
 	 * Only the two lower bits of each uint8_t will be used.
 	 * The 4 2-bits values must be diferent to each other.
 	**/
-	void write_encoding(uint8_t * encoding);
+	void write_encoding(const uint8_t * encoding);
 	/** Set the uniqueness of the kmers in the file.
 	  * true means that no kmer will be present 2 times in the file.
 	  **/
@@ -338,10 +338,10 @@ class Section {
 		uint8_t * buffer;
 	public:
 		Kff_file * file;
-		long beginning;
+		int64_t beginning;
 
 		bool active_buffer;
-		long max_buffer_size;
+		int64_t max_buffer_size;
 
 		Section(Kff_file * file);
 		virtual ~Section() {};
@@ -532,7 +532,7 @@ public:
 	 * @param data Data array of the kmers in the sequence.
 	 *
 	 */
-	void write_compacted_sequence(uint8_t* seq, uint64_t seq_size, uint8_t * data_array);
+	void write_compacted_sequence(const uint8_t * seq, uint64_t seq_size, const uint8_t * data_array);
 	/**
 	 * Jumb over the next block of the section.
 	 */
@@ -586,7 +586,7 @@ public:
 	 * @param minimizer Compacted minimizer (2 bits/nucleotide)
 	 *
 	 */
-	void write_minimizer(uint8_t * minimizer);
+	void write_minimizer(const uint8_t * minimizer);
 	/**
 	 * Write a block where the sequence is composed of the nucleotides that are not part of the minimizer.
 	 *
@@ -596,7 +596,7 @@ public:
 	 * @param data_array Array filled with data linked to the kmers of the sequence.
 	 *
 	 */
-	void write_compacted_sequence_without_mini(uint8_t* seq, uint64_t seq_size, uint64_t mini_pos, uint8_t * data_array);
+	void write_compacted_sequence_without_mini(const uint8_t * seq, uint64_t seq_size, uint64_t mini_pos, const uint8_t * data_array);
 	/**
 	 * Write a block for the couple seq/data_array.
 	 * Before writing, the sequence is processed to remove the minimizer from it.
@@ -607,7 +607,7 @@ public:
 	 * @param data_array Array filled with data linked to the kmers of the sequence.
 	 *
 	 */
-	void write_compacted_sequence (uint8_t* seq, uint64_t seq_size, uint64_t mini_pos, uint8_t * data_array);
+	void write_compacted_sequence(const uint8_t * seq, uint64_t seq_size, uint64_t mini_pos, const uint8_t * data_array);
 	/**
 		* Add the minimizer of the block indide of a sequence.
 		*
@@ -720,7 +720,7 @@ public:
 
 	Kff_file * file;
 
-	Kff_reader(std::string filename);
+	Kff_reader(const std::string & filename);
 	~Kff_reader();
 	// A reader owns its file: it can be moved, not copied
 	Kff_reader(const Kff_reader &) = delete;
@@ -732,7 +732,7 @@ public:
 	uint64_t next_block(uint8_t* & sequence, uint8_t* & data);
 	bool next_kmer(uint8_t* & sequence, uint8_t* & data);
 
-	uint64_t get_var(std::string name);
+	uint64_t get_var(const std::string & name) const;
 	bool has_var(const std::string & name) const;
 	uint8_t * get_encoding();
 };

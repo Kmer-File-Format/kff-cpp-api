@@ -194,8 +194,8 @@ TEST_CASE("header: smallest valid file, without section nor footer") {
 
 	Kff_file file(dir.file("small.kff"), "r");
 	CHECK(file.footer == nullptr);
-	CHECK_EQ(file.tellp(), (unsigned long)12);
-	CHECK_EQ(file.end_position, (unsigned long)12);
+	CHECK_EQ(file.tellp(), (uint64_t)12);
+	CHECK_EQ(file.end_position, (uint64_t)12);
 
 	Kff_reader reader(dir.file("small.kff"));
 	CHECK(!reader.has_next());

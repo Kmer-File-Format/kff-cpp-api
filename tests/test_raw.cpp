@@ -4,7 +4,7 @@
 using namespace kfftest;
 
 /** Write a file made of one 'v' section and one 'r' section (no index) */
-static long write_raw_file(const std::string & name, uint64_t k, uint64_t max, uint64_t data_size,
+static int64_t write_raw_file(const std::string & name, uint64_t k, uint64_t max, uint64_t data_size,
                            const std::vector<Block> & blocks) {
 	Kff_file file(name, "w");
 	file.set_indexation(false);
@@ -15,7 +15,7 @@ static long write_raw_file(const std::string & name, uint64_t k, uint64_t max, u
 	sgv.close();
 
 	Section_Raw sr(&file);
-	long beginning = sr.beginning;
+	int64_t beginning = sr.beginning;
 	for (const Block & block : blocks) {
 		Bytes seq = encode(block.sequence);
 		Bytes data = block.data;
@@ -48,7 +48,7 @@ TEST_CASE("raw: section bytes and round trip for many k, max and data sizes") {
 				std::string name = dir.file("raw" + std::to_string(file_idx++) + ".kff");
 				std::vector<Block> blocks = random_blocks(rnd, k, max, data_size, 20);
 				blocks.push_back(random_block(rnd, k, max, data_size));  // a full block
-				long beginning = write_raw_file(name, k, max, data_size, blocks);
+				int64_t beginning = write_raw_file(name, k, max, data_size, blocks);
 
 				// Exact bytes
 				Bytes bytes = read_file(name);
@@ -89,7 +89,7 @@ TEST_CASE("raw: width of the kmer counter depends on max") {
 		std::vector<Block> blocks = {random_block(rnd, 5, 1, 1), random_block(rnd, 5, 3, 1)};
 		if (width.first < 3)
 			blocks.pop_back();
-		long beginning = write_raw_file(name, 5, width.first, 1, blocks);
+		int64_t beginning = write_raw_file(name, 5, width.first, 1, blocks);
 		Bytes bytes = read_file(name);
 		size_t expected_size = 9;
 		for (const Block & block : blocks)
@@ -164,7 +164,7 @@ TEST_CASE("raw: jump over blocks and sections") {
 TEST_CASE("raw: section without block") {
 	TempDir dir;
 	std::string name = dir.file("noblock.kff");
-	long beginning = write_raw_file(name, 7, 10, 0, {});
+	int64_t beginning = write_raw_file(name, 7, 10, 0, {});
 	Bytes bytes = read_file(name);
 	CHECK_EQ(slice(bytes, beginning, bytes.size() - 3), raw_section_bytes({}, 7, 10));
 	Kff_file file(name, "r");
@@ -201,7 +201,7 @@ TEST_CASE("raw: copy to another file") {
 	Random rnd(5);
 	std::string source = dir.file("source.kff");
 	std::vector<Block> blocks = random_blocks(rnd, 9, 40, 3, 50);
-	long beginning = write_raw_file(source, 9, 40, 3, blocks);
+	int64_t beginning = write_raw_file(source, 9, 40, 3, blocks);
 
 	std::string copy = dir.file("copy.kff");
 	{
@@ -223,7 +223,7 @@ TEST_CASE("raw: the README example") {
 	const uint8_t encoding[4] = {0, 2, 3, 1};
 	TempDir dir;
 	std::string name = dir.file("readme_raw.kff");
-	long beginning = 0;
+	int64_t beginning = 0;
 	{
 		Kff_file file(name, "w");
 		file.set_indexation(false);

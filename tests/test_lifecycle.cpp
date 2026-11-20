@@ -25,7 +25,7 @@ void write_block(Section_Raw & section, uint64_t nb_kmers) {
 	Random rnd(80 + nb_kmers);
 	const Block block = random_block(rnd, 5, nb_kmers, 1);
 	Bytes seq = encode(block.sequence);
-	section.write_compacted_sequence(seq.data(), block.sequence.size(), const_cast<uint8_t *>(block.data.data()));
+	section.write_compacted_sequence(seq.data(), block.sequence.size(), block.data.data());
 }
 
 uint64_t count_kmers(const std::string & name) {

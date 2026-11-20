@@ -63,7 +63,7 @@ void on_disk_and_in_memory(const TempDir & dir, const Bytes & bytes, const std::
 	file.set_indexation(false);
 	file.write(bytes.data() + 8, bytes.size() - 8 - 3);
 	file.close(false);
-	CHECK_EQ(file.file_size, (unsigned long)0);
+	CHECK_EQ(file.file_size, (uint64_t)0);
 	file.open("r");
 	check(file);
 }
