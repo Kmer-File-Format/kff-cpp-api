@@ -255,3 +255,21 @@ TEST_CASE("malformed: index sections and footer") {
 	CHECK(file.index.empty());
 	CHECK_THROWS_AS(Kff_reader reader(dir.file("long_index.kff")), kff::FormatError);
 }
+
+TEST_CASE("malformed: a minimizer longer than the file is not allocated") {
+	// k = m = 2^40: a minimizer of 2^38 bytes, in a file of a few bytes
+	TempDir dir;
+	const uint64_t huge = uint64_t(1) << 40;
+	Bytes bytes = header_bytes();
+	bytes += variables_bytes({{"data_size", 0}, {"k", huge}, {"m", huge}, {"max", 10}});
+	bytes += Bytes{'m'};
+	bytes += Bytes(20, 0);
+	bytes += Bytes{'K', 'F', 'F'};
+	write_file(dir.file("huge_minimizer.kff"), bytes);
+	{
+		Kff_file file(dir.file("huge_minimizer.kff"), "r");
+		Section_GV sgv(&file);
+		CHECK_THROWS_AS(Section_Minimizer section(&file), kff::FormatError);
+	}
+	CHECK_THROWS_AS(Kff_reader reader(dir.file("huge_minimizer.kff")), kff::FormatError);
+}
