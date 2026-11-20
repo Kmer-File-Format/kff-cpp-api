@@ -2038,7 +2038,7 @@ void Section_Minimizer::close() {
 
 Kff_reader::Kff_reader(const std::string & filename)
 	: current_seq_nucleotides(0), current_seq_bytes(0), current_seq_kmers(0), remaining_kmers(0),
-	  remaining_blocks(0), k(0), data_size(0), max(0), file(nullptr) {
+	  remaining_blocks(0), failed(false), k(0), data_size(0), max(0), file(nullptr) {
 	this->file = new Kff_file(filename, "r");
 	try {
 		// Reads the variables of the first section with blocks
@@ -2059,7 +2059,7 @@ Kff_reader::~Kff_reader() {
 
 Kff_reader::Kff_reader(Kff_reader && other) noexcept
 	: current_seq_nucleotides(0), current_seq_bytes(0), current_seq_kmers(0), remaining_kmers(0),
-	  remaining_blocks(0), k(0), data_size(0), max(0), file(nullptr) {
+	  remaining_blocks(0), failed(false), k(0), data_size(0), max(0), file(nullptr) {
 	this->swap(other);
 }
 
@@ -2084,6 +2084,7 @@ void Kff_reader::swap(Kff_reader & other) noexcept {
 	swap(this->remaining_kmers, other.remaining_kmers);
 	swap(this->current_section, other.current_section);
 	swap(this->remaining_blocks, other.remaining_blocks);
+	swap(this->failed, other.failed);
 	swap(this->k, other.k);
 	swap(this->data_size, other.data_size);
 	swap(this->max, other.max);
@@ -2102,6 +2103,7 @@ void Kff_reader::read_until_first_section_block() {
 		// Variables of the next sections (file->global_vars)
 		if (section_type == 'v') {
 			Section_GV gvs(file);
+			this->read_variables();
 		}
 		// Index sections are not needed to enumerate the kmers: jump over them
 		// without loading their content.
@@ -2123,26 +2125,72 @@ void Kff_reader::read_until_first_section_block() {
 			if (this->remaining_blocks == 0)
 				this->current_section.reset();
 			else
-				this->update_variables();
+				this->size_buffers();
 		}
 	}
 }
 
-/* Variables of the section that starts: the buffers are sized for its largest block */
-void Kff_reader::update_variables() {
-	const Block_section_reader & section = *this->current_section;
-	if (section.k == this->k and section.max == this->max and section.data_size == this->data_size)
-		return;
+/* Variables of the 'v' section just read, as in version 1.1: k, max and data_size take the values
+ * it declares. A section that declares max without data_size is read with data_size = 0, as
+ * version 1.1 did (the specification requires data_size). */
+void Kff_reader::read_variables() {
+	std::unordered_map<std::string, uint64_t> & vars = this->file->global_vars;
+	if (vars.count("max") > 0 and vars.count("data_size") == 0)
+		vars["data_size"] = 0;
+	auto it = vars.find("k");
+	if (it != vars.end())
+		this->k = it->second;
+	it = vars.find("max");
+	if (it != vars.end())
+		this->max = it->second;
+	it = vars.find("data_size");
+	if (it != vars.end())
+		this->data_size = it->second;
+}
 
+/* The section of blocks that starts (its variables are checked): the buffers grow to hold its
+ * largest block. They are allocated before any change, so that the reader is unchanged if an
+ * allocation fails. */
+void Kff_reader::size_buffers() {
+	const Block_section_reader & section = *this->current_section;
+	// max kmers: k + max - 1 nucleotides
+	const uint64_t seq_max_bytes = bytes_from_bit_array(2, section.max + section.k - 1);
+	const uint64_t block_bytes = seq_max_bytes + section.data_size * section.max;
+	const uint64_t kmer_bytes = section.k / 4 + 1;
+
+	std::vector<uint8_t> block, kmer, shifted[3];
+	if (this->block_buffer.size() < block_bytes)
+		block.assign(block_bytes, 0);
+	if (this->kmer_buffer.size() < kmer_bytes)
+		kmer.assign(kmer_bytes, 0);
+	for (size_t i=0 ; i<3 ; i++)
+		if (this->shift_buffers[i].size() < seq_max_bytes)
+			shifted[i].assign(seq_max_bytes, 0);
+
+	// No exception from here
+	if (not block.empty())
+		this->block_buffer.swap(block);
+	if (not kmer.empty())
+		this->kmer_buffer.swap(kmer);
+	for (size_t i=0 ; i<3 ; i++)
+		if (not shifted[i].empty())
+			this->shift_buffers[i].swap(shifted[i]);
 	this->k = section.k;
 	this->max = section.max;
 	this->data_size = section.data_size;
-	// max kmers: k + max - 1 nucleotides
-	const uint64_t seq_max_bytes = bytes_from_bit_array(2, this->max + this->k - 1);
-	this->block_buffer.assign(seq_max_bytes + this->data_size * this->max, 0);
-	for (std::vector<uint8_t> & shifted : this->shift_buffers)
-		shifted.assign(seq_max_bytes, 0);
-	this->kmer_buffer.assign(this->k / 4 + 1, 0);
+}
+
+/* After an exception, the position of the reader in the file is unknown: it cannot be used */
+[[noreturn]] KFF_COLD static void throw_unusable_reader(const Kff_file * file) {
+	if (file == nullptr)
+		throw kff::UsageError("kff-cpp-api: use of a Kff_reader moved to another one");
+	throw_usage_error(file, "the reader cannot be used after an error");
+}
+
+// Called for each kmer: inlined, the error is out of line
+KFF_ALWAYS_INLINE void Kff_reader::check_usable() const {
+	if (this->failed or this->file == nullptr)
+		throw_unusable_reader(this->file);
 }
 
 
@@ -2170,13 +2218,20 @@ void Kff_reader::end_of_block() {
 }
 
 bool Kff_reader::has_next() {
+	this->check_usable();
 	// Kmers of the current block not returned yet. The block is already read: the position in
 	// the file can be the end of the file when there is no footer.
 	if (this->remaining_kmers > 0)
 		return true;
 	// Next section that contains blocks
-	if (not this->current_section)
-		this->read_until_first_section_block();
+	if (not this->current_section) {
+		try {
+			this->read_until_first_section_block();
+		} catch (...) {
+			this->failed = true;
+			throw;
+		}
+	}
 	return (bool)this->current_section;
 }
 
@@ -2209,7 +2264,13 @@ uint64_t Kff_reader::next_block(uint8_t* & sequence, uint8_t* & data) {
 		return nb_kmers;
 	}
 
-	uint64_t nb_kmers = current_section->read_compacted_sequence(sequence, data);
+	uint64_t nb_kmers = 0;
+	try {
+		nb_kmers = current_section->read_compacted_sequence(sequence, data);
+	} catch (...) {
+		this->failed = true;
+		throw;
+	}
 	this->end_of_block();
 	return nb_kmers;
 }
@@ -2224,7 +2285,12 @@ bool Kff_reader::next_kmer(uint8_t* & kmer, uint8_t* & data) {
 
 	// Load the next block
 	if (remaining_kmers == 0) {
-		read_next_block();
+		try {
+			read_next_block();
+		} catch (...) {
+			this->failed = true;
+			throw;
+		}
 	}
 
 	// The kmer ends on a byte boundary in the sequence shifted by right_shift nucleotides

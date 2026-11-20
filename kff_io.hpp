@@ -735,7 +735,9 @@ public:
 
 /**
  * High level reading: enumerates the kmers of a file and their data, through all its sections,
- * with next_kmer() (one kmer at a time) or next_block() (one block at a time).
+ * with next_kmer() (one kmer at a time) or next_block() (one block at a time). After an exception
+ * of has_next(), next_kmer() or next_block() (invalid file), the reader cannot be used anymore:
+ * these functions then throw kff::UsageError.
  *
  * @code
  * Kff_reader reader("file.kff");
@@ -771,16 +773,22 @@ private:
 	std::unique_ptr<Block_section_reader> current_section;
 	// Remaining blocks before end of the section
 	uint64_t remaining_blocks;
+	// An exception left the reader at an unknown position in the file: it cannot be used anymore
+	bool failed;
 
 
 	void read_until_first_section_block();
 	void read_next_block();
-	void update_variables();
+	void read_variables();
+	void size_buffers();
 	void end_of_block();
+	inline void check_usable() const;
 	void swap(Kff_reader & other) noexcept;
 
 public:
-	/** Variables of the section being read. */
+	/** Variables k, data_size and max of the last 'v' section that declared them: those of the
+	 * next kmer after has_next(). A 'v' section that declares max without data_size is read with
+	 * data_size = 0 (the specification requires data_size; version 1.1 read these files so). */
 	uint64_t k;
 	uint64_t data_size;
 	uint64_t max;

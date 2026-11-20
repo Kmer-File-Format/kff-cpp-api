@@ -344,7 +344,8 @@ The library never stops the program and never prints anything, except the destru
 }
 ```
 
-A file that raised a `kff::FormatError` should not be read further.
+A file that raised a `kff::FormatError` should not be read further, and a `Kff_reader` that raised
+an exception refuses to go on (`kff::UsageError`).
 
 
 ## Versions and compatibility
