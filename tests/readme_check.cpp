@@ -27,7 +27,7 @@ static std::vector<std::string> significant_lines(std::istream & is) {
 	std::string line;
 	while (std::getline(is, line)) {
 		const std::string t = trim(line);
-		if (not t.empty())
+		if (!t.empty())
 			lines.push_back(t);
 	}
 	return lines;
@@ -39,7 +39,7 @@ static bool contains(const std::vector<std::string> & lines, const std::vector<s
 		return true;
 	for (size_t start = 0; start + block.size() <= lines.size(); start++) {
 		size_t i = 0;
-		while (i < block.size() and lines[start + i] == block[i])
+		while (i < block.size() && lines[start + i] == block[i])
 			i++;
 		if (i == block.size())
 			return true;
@@ -53,7 +53,7 @@ int main(int argc, char * argv[]) {
 		return 2;
 	}
 	std::ifstream readme(argv[1]);
-	if (not readme) {
+	if (!readme) {
 		std::cerr << "cannot open " << argv[1] << std::endl;
 		return 2;
 	}
@@ -70,23 +70,23 @@ int main(int argc, char * argv[]) {
 	while (std::getline(readme, line)) {
 		line_number++;
 		const std::string t = trim(line);
-		if (not in_block) {
-			if (t == "```cpp" or t == "```C++" or t == "```c++") {
+		if (!in_block) {
+			if (t == "```cpp" || t == "```C++" || t == "```c++") {
 				in_block = true;
 				block.clear();
 				block_line = line_number;
 				// Source given by the last non empty line before the block
 				source.clear();
-				if (previous.compare(0, marker_start.size(), marker_start) == 0 and previous.size() > marker_start.size() + marker_end.size()
-						and previous.compare(previous.size() - marker_end.size(), marker_end.size(), marker_end) == 0)
+				if (previous.compare(0, marker_start.size(), marker_start) == 0 && previous.size() > marker_start.size() + marker_end.size()
+						&& previous.compare(previous.size() - marker_end.size(), marker_end.size(), marker_end) == 0)
 					source = previous.substr(marker_start.size(), previous.size() - marker_start.size() - marker_end.size());
-			} else if (not t.empty()) {
+			} else if (!t.empty()) {
 				previous = t;
 			}
 			continue;
 		}
 		if (t != "```") {
-			if (not t.empty())
+			if (!t.empty())
 				block.push_back(t);
 			continue;
 		}
@@ -100,12 +100,12 @@ int main(int argc, char * argv[]) {
 			continue;
 		}
 		std::ifstream file(directory + "/" + source);
-		if (not file) {
+		if (!file) {
 			std::cerr << argv[1] << ":" << block_line << ": cannot open " << source << std::endl;
 			errors++;
 			continue;
 		}
-		if (not contains(significant_lines(file), block)) {
+		if (!contains(significant_lines(file), block)) {
 			std::cerr << argv[1] << ":" << block_line << ": the block is not a part of " << source << std::endl;
 			errors++;
 		}
