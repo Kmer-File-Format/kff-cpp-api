@@ -21,3 +21,8 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 add_test(NAME kff_tests COMMAND kff_tests)
+
+# The C++ code of the README comes from the compiled examples
+add_executable(kff_readme_check readme_check.cpp)
+target_compile_features(kff_readme_check PRIVATE cxx_std_17)
+add_test(NAME readme_examples COMMAND kff_readme_check ${PROJECT_SOURCE_DIR}/README.md ${PROJECT_SOURCE_DIR})

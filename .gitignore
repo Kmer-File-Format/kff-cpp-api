@@ -43,9 +43,8 @@ build*/
 # aspell files
 **/*.bak
 
-# Doc files
+# Generated documentation
 doc/
-Doxyfile
 
 # kff files
 **/*.kff
