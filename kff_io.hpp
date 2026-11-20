@@ -121,11 +121,6 @@ public:
 	 */
 	void read_encoding();
 
-	/**
-	 * Read the metadata size from the file and save the value in metadate_size.
-	 */
-	void read_size_metadata();
-
 	void write_footer();
 	void footer_discovery();
 	void index_discovery();
@@ -157,7 +152,6 @@ public:
 	// True when the header have been read/write and the fs pointer is after.
 	bool header_over;
 	bool footer_discovery_ended;
-	bool index_discovery_ended;
 
 	uint64_t end_position;
 	
@@ -334,14 +328,9 @@ public:
 
 
 class Section {
-	protected:
-		uint8_t * buffer;
 	public:
 		Kff_file * file;
 		int64_t beginning;
-
-		bool active_buffer;
-		int64_t max_buffer_size;
 
 		Section(Kff_file * file);
 		virtual ~Section() {};
@@ -377,7 +366,6 @@ private:
 	void read_section();
 	void read_var();
 
-	// friend class Kff_file;
 
 public:
 	uint64_t nb_vars;
@@ -557,7 +545,7 @@ public:
  */
 class Section_Minimizer : public Section, public Block_section_reader {
 private:
-	Section_Minimizer(Section_Minimizer & sm) = delete;
+	Section_Minimizer(const Section_Minimizer &) = delete;
 	Section_Minimizer() = delete;
 
 	friend class Kff_file;
