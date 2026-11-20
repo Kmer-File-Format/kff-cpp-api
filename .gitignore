@@ -30,14 +30,15 @@
 *.exe
 *.out
 *.app
-kff_example
 
-# CMake
+# CMake (in-source builds; the scripts of the project, cmake/ and examples/*.cmake, are versioned)
 **/CMakeCache.txt
 **/CMakeFiles/
 **/Makefile
-**/*.cmake
-build
+**/cmake_install.cmake
+**/CTestTestfile.cmake
+**/install_manifest.txt
+build*/
 
 # aspell files
 **/*.bak
