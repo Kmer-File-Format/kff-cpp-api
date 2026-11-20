@@ -6,8 +6,8 @@
 using namespace kfftest;
 
 /** Writes v, r, v, m, r sections and returns the beginning of each section */
-static std::map<long, char> write_indexed_file(const std::string & name, bool indexed) {
-	std::map<long, char> sections;
+static std::map<int64_t, char> write_indexed_file(const std::string & name, bool indexed) {
+	std::map<int64_t, char> sections;
 	Random rnd(20);
 	Kff_file file(name, "w");
 	file.set_indexation(indexed);
@@ -58,7 +58,7 @@ static std::map<long, char> write_indexed_file(const std::string & name, bool in
 TEST_CASE("index: the footer index lists every section") {
 	TempDir dir;
 	std::string name = dir.file("indexed.kff");
-	std::map<long, char> sections = write_indexed_file(name, true);
+	std::map<int64_t, char> sections = write_indexed_file(name, true);
 	Bytes bytes = read_file(name);
 
 	Kff_file file(name, "r");
@@ -69,10 +69,10 @@ TEST_CASE("index: the footer index lists every section") {
 	CHECK_EQ(si->index.size(), sections.size());
 
 	// Positions are relative to the end of the index section
-	const long index_position = file.footer->vars.at("first_index");
-	const long index_end = index_position + 17 + 9 * sections.size();
+	const int64_t index_position = file.footer->vars.at("first_index");
+	const int64_t index_end = index_position + 17 + 9 * sections.size();
 	CHECK_EQ(bytes[index_position], (uint8_t)'i');
-	std::map<long, char> absolute;
+	std::map<int64_t, char> absolute;
 	for (const auto & entry : si->index) {
 		absolute[index_end + entry.first] = entry.second;
 		CHECK(entry.first < 0);  // all the sections are before the index
@@ -99,7 +99,7 @@ TEST_CASE("index: the footer index lists every section") {
 TEST_CASE("index: no footer when the indexation is disabled") {
 	TempDir dir;
 	std::string name = dir.file("not_indexed.kff");
-	std::map<long, char> sections = write_indexed_file(name, false);
+	std::map<int64_t, char> sections = write_indexed_file(name, false);
 	Bytes bytes = read_file(name);
 	// The last section (an empty raw section) is directly followed by the signature
 	CHECK_EQ(bytes.size(), (size_t)(sections.rbegin()->first + 9 + 3));
@@ -109,7 +109,7 @@ TEST_CASE("index: no footer when the indexation is disabled") {
 	CHECK(file.index.empty());
 	// The reading starts at the first section
 	CHECK_EQ(file.read_section_type(), 'v');
-	CHECK_EQ(file.tellp(), (unsigned long)first_section_position());
+	CHECK_EQ(file.tellp(), (uint64_t)first_section_position());
 }
 
 TEST_CASE("index: chained index sections are all loaded") {
@@ -145,7 +145,7 @@ TEST_CASE("index: chained index sections are all loaded") {
 TEST_CASE("index: sections can be built from their type") {
 	TempDir dir;
 	std::string name = dir.file("builder.kff");
-	std::map<long, char> sections = write_indexed_file(name, true);
+	std::map<int64_t, char> sections = write_indexed_file(name, true);
 	Kff_file file(name, "r");
 	std::string types;
 	while (file.tellp() < file.end_position) {
@@ -208,7 +208,7 @@ TEST_CASE("index: entries registered out of order or twice (the last type is kep
 	file.register_position('m');
 	file.jump_to(100);
 	file.register_position('r');
-	CHECK(file.section_positions == (std::map<long, char>{{40, 'm'}, {100, 'r'}, {108, 'v'}}));
+	CHECK(file.section_positions == (std::map<int64_t, char>{{40, 'm'}, {100, 'r'}, {108, 'v'}}));
 	file.close(false);
 }
 
@@ -216,7 +216,7 @@ TEST_CASE("index: footer of a file of many sections") {
 	TempDir dir;
 	std::string name = dir.file("many.kff");
 	const int nb_sections = 10000;
-	std::map<long, char> sections;
+	std::map<int64_t, char> sections;
 	{
 		Kff_file file(name, "w");
 		Section_GV sgv(&file);
@@ -248,8 +248,8 @@ TEST_CASE("index: footer of a file of many sections") {
 	}
 	Bytes bytes = read_file(name);
 	Kff_file file(name, "r");
-	const long index_position = file.footer->vars.at("first_index");
-	const long index_end = index_position + 17 + 9 * sections.size();
+	const int64_t index_position = file.footer->vars.at("first_index");
+	const int64_t index_end = index_position + 17 + 9 * sections.size();
 	Bytes expected = {'i'};
 	expected += big_endian(sections.size(), 8);
 	for (const auto & entry : sections) {

@@ -85,7 +85,7 @@ void store_big_endian(uint8_t * buff, size_t size, const T& data) {
 template<typename T>
 void load_big_endian(const uint8_t * buff, size_t size, T& data) {
 	data = 0;
-	for (uint b=0 ; b < size; b++) {
+	for (size_t b=0 ; b < size; b++) {
 		data <<= 8;
 		data |= buff[b];
 	}
@@ -193,7 +193,7 @@ static void copy_nucleotides(uint8_t * dst, uint64_t dst_pos, const uint8_t * sr
 // the metadata
 static const uint64_t FIXED_HEADER_SIZE = 8;
 
-Kff_file::Kff_file(const string filename, const string mode) {
+Kff_file::Kff_file(const string & filename, const string & mode) {
 	// Variable init
 	this->filename = filename;
 	
@@ -223,7 +223,7 @@ Kff_file::Kff_file(const string filename, const string mode) {
 	}
 }
 
-void Kff_file::open(string mode) {
+void Kff_file::open(const string & mode) {
 	this->writing_started = false;
 	this->current_position = 0;
 	this->read_cache_start = 0;
@@ -244,9 +244,9 @@ void Kff_file::open(string mode) {
 			if (this->fs.fail())
 				throw_io_error(this, "cannot open the file");
 			// Compute the file length
-			long position = this->fs.tellp();
+			int64_t position = this->fs.tellp();
 			this->fs.seekg(0, this->fs.end);
-			this->file_size = (long)(this->fs.tellp()) - position;
+			this->file_size = (int64_t)(this->fs.tellp()) - position;
 			// Go back to the beginning
 			this->fs.seekg(0, this->fs.beg);
 		}
@@ -310,7 +310,7 @@ void Kff_file::open(string mode) {
 
 
 		// Footer integrity marker
-		unsigned long saved_position = this->tellp();
+		uint64_t saved_position = this->tellp();
 		this->jump_to(3, true);
 		this->end_position = this->tellp();
 		this->read(buff, 3);
@@ -436,7 +436,7 @@ void Kff_file::set_indexation(bool indexed) {
 
 void Kff_file::register_position(char section_type) {
 	if (this->is_writer and this->indexed) {
-		const long position = this->tellp();
+		const int64_t position = this->tellp();
 		// The sections are usually registered in the order of the file: the position is then
 		// inserted at the end of the map without search (same result as operator[])
 		if (this->section_positions.empty() or this->section_positions.rbegin()->first < position)
@@ -466,7 +466,7 @@ void Kff_file::complete_header() {
 
 
 void Kff_file::footer_discovery() {
-	long current_pos = this->tellp();
+	int64_t current_pos = this->tellp();
 
 	// Look at the footer: the file ends with "footer_size\0" + 8 bytes + "KFF".
 	// The footer is optional, small files cannot contain one.
@@ -500,14 +500,14 @@ void Kff_file::footer_discovery() {
 
 
 void Kff_file::index_discovery() {
-	long current_pos = this->tellp();
+	int64_t current_pos = this->tellp();
 	bool header_over = this->header_over;
 	this->complete_header();
 
 	// Search in footer
 	if (this->footer != nullptr and this->footer->vars.find("first_index") != this->footer->vars.end()) {
 		this->indexed = true;
-		this->read_index((long)this->footer->vars["first_index"]);
+		this->read_index((int64_t)this->footer->vars["first_index"]);
 	}
 
 	// Search first section
@@ -527,10 +527,10 @@ void Kff_file::index_discovery() {
 }
 
 
-void Kff_file::read_index(long position) {
-	long init_pos = this->tellp();
+void Kff_file::read_index(int64_t position) {
+	int64_t init_pos = this->tellp();
 	// Positions of the index sections already read: an index section cannot be chained twice
-	std::set<long> read_positions;
+	std::set<int64_t> read_positions;
 
 	while (position != 0) {
 		if (not read_positions.insert(position).second)
@@ -554,9 +554,9 @@ void Kff_file::read_index(long position) {
 
 
 // Size of the read cache. Moderate because a reader is created for each input file of a merge.
-static const unsigned long READ_CACHE_CAPACITY = 1 << 16; // 64 KB
+static const uint64_t READ_CACHE_CAPACITY = 1 << 16; // 64 KB
 
-void Kff_file::read(uint8_t * bytes, unsigned long size) {
+void Kff_file::read(uint8_t * bytes, uint64_t size) {
 	if (not this->is_reader)
 		throw_usage_error(this, this->is_writer ? "cannot read a file opened for writing" : "cannot read a closed file");
 
@@ -572,20 +572,20 @@ void Kff_file::read(uint8_t * bytes, unsigned long size) {
 	this->read_uncached(bytes, size);
 }
 
-void Kff_file::read_uncached(uint8_t * bytes, unsigned long size) {
+void Kff_file::read_uncached(uint8_t * bytes, uint64_t size) {
 	// Part of the bytes stored in the file on disk
 	while (size > 0 and this->current_position < this->file_size) {
-		const unsigned long cache_end = this->read_cache_start + this->read_cache_size;
+		const uint64_t cache_end = this->read_cache_start + this->read_cache_size;
 		if (this->current_position >= this->read_cache_start and this->current_position < cache_end) {
 			// Copy what is available in the cache
-			unsigned long nb = std::min(size, cache_end - this->current_position);
+			uint64_t nb = std::min(size, cache_end - this->current_position);
 			memcpy(bytes, this->read_cache.data() + (this->current_position - this->read_cache_start), nb);
 			bytes += nb;
 			size -= nb;
 			this->current_position += nb;
 		} else if (size >= READ_CACHE_CAPACITY) {
 			// Large reads bypass the cache
-			unsigned long nb = std::min(size, this->file_size - this->current_position);
+			uint64_t nb = std::min(size, this->file_size - this->current_position);
 			this->disk_read(bytes, nb, this->current_position);
 			bytes += nb;
 			size -= nb;
@@ -608,7 +608,7 @@ void Kff_file::read_uncached(uint8_t * bytes, unsigned long size) {
 	}
 }
 
-void Kff_file::disk_read(uint8_t * bytes, unsigned long size, unsigned long position) {
+void Kff_file::disk_read(uint8_t * bytes, uint64_t size, uint64_t position) {
 	errno = 0;
 	// File not opened
 	if (not this->fs.is_open()) {
@@ -625,11 +625,11 @@ void Kff_file::disk_read(uint8_t * bytes, unsigned long size, unsigned long posi
 	}
 }
 
-void Kff_file::fill_read_cache(unsigned long position) {
+void Kff_file::fill_read_cache(uint64_t position) {
 	if (this->read_cache.size() < READ_CACHE_CAPACITY)
 		this->read_cache.resize(READ_CACHE_CAPACITY);
 
-	unsigned long nb = std::min(READ_CACHE_CAPACITY, this->file_size - position);
+	uint64_t nb = std::min(READ_CACHE_CAPACITY, this->file_size - position);
 	// Invalidate the cache before reading (disk_read can stop the program)
 	this->read_cache_size = 0;
 	this->disk_read(this->read_cache.data(), nb, position);
@@ -665,11 +665,11 @@ void Kff_file::create_file() {
 	this->writing_started = true;
 }
 
-void Kff_file::write(const uint8_t * bytes, unsigned long size) {
+void Kff_file::write(const uint8_t * bytes, uint64_t size) {
 	if (not this->is_writer)
 		throw_not_writable(this);
 
-	unsigned long buff_space = this->buffer_size - this->next_free;
+	uint64_t buff_space = this->buffer_size - this->next_free;
 
 	// Resize buffer
 	while (buff_space < size and this->buffer_size < this->max_buffer_size) {
@@ -713,7 +713,7 @@ void Kff_file::write(const uint8_t * bytes, unsigned long size) {
 	this->current_position += size;
 }
 
-void Kff_file::write_at(const uint8_t * bytes, unsigned long size, unsigned long position) {
+void Kff_file::write_at(const uint8_t * bytes, uint64_t size, uint64_t position) {
 	if (not this->is_writer)
 		throw_not_writable(this);
 
@@ -737,7 +737,7 @@ void Kff_file::write_at(const uint8_t * bytes, unsigned long size, unsigned long
 		}
 		// On both file and buffer
 		else {
-			unsigned long in_file_size = this->file_size - position;
+			uint64_t in_file_size = this->file_size - position;
 			// Write the file part
 			this->write_at(bytes, in_file_size, position);
 			// Write the buffer part
@@ -746,7 +746,7 @@ void Kff_file::write_at(const uint8_t * bytes, unsigned long size, unsigned long
 	}
 	// Write the buffer in RAM
 	else {
-		unsigned long corrected_position = position - this->file_size;
+		uint64_t corrected_position = position - this->file_size;
 		
 		// Write in the current buffer space
 		if (corrected_position + size <= this->next_free) {
@@ -814,7 +814,7 @@ static KFF_ALWAYS_INLINE void commit_read(Kff_file * file, uint64_t size) {
 }
 
 
-unsigned long Kff_file::tellp() {
+uint64_t Kff_file::tellp() const {
 	return this->current_position;
 }
 
@@ -828,13 +828,13 @@ unsigned long Kff_file::tellp() {
 	throw_usage_error(file, what);
 }
 
-void Kff_file::jump(long size) {
-	if (size < 0 and static_cast<unsigned long>(-(size + 1)) >= this->current_position)
+void Kff_file::jump(int64_t size) {
+	if (size < 0 and static_cast<uint64_t>(-(size + 1)) >= this->current_position)
 		throw_out_of_file(this, "before the beginning of");
 	this->jump_to(this->current_position + size);
 }
 
-void Kff_file::jump_to(unsigned long position, bool from_end) {
+void Kff_file::jump_to(uint64_t position, bool from_end) {
 	if (this->file_size + this->next_free < position)
 		throw_out_of_file(this, from_end ? "before the beginning of" : "after the end of");
 
@@ -888,7 +888,7 @@ void Kff_file::write_footer() {
 	Section_Index si(this);
 
 	// Compute end position
-	long position = si.beginning + 17 + 9 * this->section_positions.size();
+	int64_t position = si.beginning + 17 + 9 * this->section_positions.size();
 	// Add the values
 	for (auto & it : this->section_positions) {
 		si.register_section(it.second, it.first - position);
@@ -934,7 +934,7 @@ void Kff_file::set_canonicity(bool canonicity) {
 	this->write_at(&bit_canon, 1, 7);
 }
 
-void Kff_file::write_encoding(uint8_t * encoding) {
+void Kff_file::write_encoding(const uint8_t * encoding) {
 	this->write_encoding(encoding[0], encoding[1], encoding[2], encoding[3]);
 }
 
@@ -1399,7 +1399,7 @@ uint32_t Section_Raw::read_section_header() {
 	return this->nb_blocks;
 }
 
-void Section_Raw::write_compacted_sequence(uint8_t* seq, uint64_t seq_size, uint8_t * data_array) {
+void Section_Raw::write_compacted_sequence(const uint8_t * seq, uint64_t seq_size, const uint8_t * data_array) {
 	check_not_closed(this);
 	check_block_size(this->file, seq_size, this->k, this->max, this->nb_kmers_bytes);
 	uint64_t nb_kmers = seq_size - k + 1;
@@ -1520,14 +1520,14 @@ uint64_t Section_Raw::read_compacted_sequence(uint8_t* seq_data) {
 
 
 void Section_Raw::copy(Kff_file * file) {
-	uint max_nucl = this->k + this->max - 1;
+	const uint64_t max_nucl = this->k + this->max - 1;
 	uint8_t * seq_buffer = new uint8_t[(max_nucl + 3) / 4];
 	uint8_t * data_buffer = new uint8_t[this->max * this->data_size];
 
 	// Open the copy
 	Section_Raw sr(file);
 	// Copy all the variables
-	for (uint i=0 ; i<this->nb_blocks ; i++) {
+	for (uint64_t i=0 ; i<this->nb_blocks ; i++) {
 		// Read
 		uint64_t size = this->read_compacted_sequence(seq_buffer, data_buffer);
 		// Rewrite
@@ -1653,7 +1653,7 @@ Section_Minimizer& Section_Minimizer::operator= ( Section_Minimizer && sm) {
 	return *this;
 }
 
-void Section_Minimizer::write_minimizer(uint8_t * minimizer) {
+void Section_Minimizer::write_minimizer(const uint8_t * minimizer) {
 	check_not_closed(this);
 	this->file->write_at(minimizer, this->nb_bytes_mini, this->beginning+1);
 
@@ -1682,7 +1682,7 @@ uint32_t Section_Minimizer::read_section_header() {
 	return nb_blocks;
 }
 
-void Section_Minimizer::write_compacted_sequence_without_mini(uint8_t* seq, uint64_t seq_size, uint64_t mini_pos, uint8_t * data_array) {
+void Section_Minimizer::write_compacted_sequence_without_mini(const uint8_t * seq, uint64_t seq_size, uint64_t mini_pos, const uint8_t * data_array) {
 	check_not_closed(this);
 	// seq_size nucleotides without the minimizer, seq_size + m with it
 	check_block_size(this->file, seq_size + this->m, this->k, this->max, this->nb_kmers_bytes);
@@ -1821,7 +1821,7 @@ uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq_da
 }
 
 void Section_Minimizer::copy(Kff_file * file) {
-	uint max_nucl = this->k + this->max - 1;
+	const uint64_t max_nucl = this->k + this->max - 1;
 	uint8_t * seq_buffer = new uint8_t[(max_nucl + 3) / 4];
 	uint8_t * data_buffer = new uint8_t[this->max * this->data_size];
 	uint64_t mini_pos = 0;
@@ -1831,7 +1831,7 @@ void Section_Minimizer::copy(Kff_file * file) {
 	sm.write_minimizer(this->minimizer);
 
 	// Copy all the variables
-	for (uint i=0 ; i<this->nb_blocks ; i++) {
+	for (uint64_t i=0 ; i<this->nb_blocks ; i++) {
 		// Read
 		uint64_t size = this->read_compacted_sequence_without_mini(seq_buffer, data_buffer, mini_pos);
 		// Rewrite
@@ -1860,7 +1860,7 @@ void Section_Minimizer::jump_sequence() {
 	// 3 - Determine the data size
 	size_t data_bytes_used = data_size * nb_kmers_in_block;
 	// 4 - Jumb over the 
-	file->jump((long)(this->mini_pos_bytes + seq_bytes_needed + data_bytes_used));
+	file->jump((int64_t)(this->mini_pos_bytes + seq_bytes_needed + data_bytes_used));
 
 	this->remaining_blocks -= 1;
 }
@@ -1904,7 +1904,7 @@ static void remove_minimizer(uint8_t * no_mini, const uint8_t * seq, uint64_t se
 }
 
 
-void Section_Minimizer::write_compacted_sequence (uint8_t* seq, uint64_t seq_size, uint64_t mini_pos, uint8_t * data_array) {
+void Section_Minimizer::write_compacted_sequence(const uint8_t * seq, uint64_t seq_size, uint64_t mini_pos, const uint8_t * data_array) {
 	check_not_closed(this);
 	check_block_size(this->file, seq_size, this->k, this->max, this->nb_kmers_bytes);
 	check_mini_pos_to_write(this->file, mini_pos, seq_size, this->m);
@@ -2018,7 +2018,7 @@ void Section_Minimizer::close() {
 	if (file->is_writer) {
 		uint8_t tmp[8];
 		store_big_endian(tmp, 8, this->nb_blocks);
-		this->file->write_at(tmp, 8, this->beginning + 1l + (long)this->nb_bytes_mini);
+		this->file->write_at(tmp, 8, this->beginning + 1 + (int64_t)this->nb_bytes_mini);
 	}
 
 	if (file->is_reader) {
@@ -2036,7 +2036,7 @@ void Section_Minimizer::close() {
 
 // -------- Start of the high level API -----------
 
-Kff_reader::Kff_reader(std::string filename)
+Kff_reader::Kff_reader(const std::string & filename)
 	: current_seq_nucleotides(0), current_seq_bytes(0), current_seq_kmers(0), remaining_kmers(0),
 	  remaining_blocks(0), k(0), data_size(0), max(0), file(nullptr) {
 	this->file = new Kff_file(filename, "r");
@@ -2247,7 +2247,7 @@ bool Kff_reader::next_kmer(uint8_t* & kmer, uint8_t* & data) {
 }
 
 
-uint64_t Kff_reader::get_var(string name) {
+uint64_t Kff_reader::get_var(const string & name) const {
 	const auto it = file->global_vars.find(name);
 	if (it == file->global_vars.end())
 		throw_usage_error(file, "the variable " + name + " is not defined (see has_var())");

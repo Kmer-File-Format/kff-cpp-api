@@ -55,14 +55,14 @@ TEST_CASE("block writes: raw blocks around the limits of the file buffer") {
 						never_enlarge_buffer(file);
 					write_variables(file, k, 0, max, data_size);
 					Section_Raw sr(&file);
-					long beginning = sr.beginning;
+					int64_t beginning = sr.beginning;
 					for (const Block & block : blocks) {
 						Bytes seq = encode(block.sequence);
 						Bytes data = block.data;
 						sr.write_compacted_sequence(seq.data(), block.sequence.size(), data.data());
 					}
 					CHECK_EQ(sr.nb_blocks, (uint64_t)blocks.size());
-					CHECK_EQ(file.tellp(), (unsigned long)(beginning + raw_section_bytes(blocks, k, max).size()));
+					CHECK_EQ(file.tellp(), (uint64_t)(beginning + raw_section_bytes(blocks, k, max).size()));
 					sr.close();
 					file.close();
 
@@ -93,7 +93,7 @@ TEST_CASE("block writes: minimizer blocks around the limits of the file buffer")
 								never_enlarge_buffer(file);
 							write_variables(file, k, m, max, data_size);
 							Section_Minimizer sm(&file);
-							long beginning = sm.beginning;
+							int64_t beginning = sm.beginning;
 							Bytes mini = encode(minimizer);
 							sm.write_minimizer(mini.data());
 							for (const Block & block : blocks) {
@@ -112,7 +112,7 @@ TEST_CASE("block writes: minimizer blocks around the limits of the file buffer")
 							}
 							CHECK_EQ(sm.nb_blocks, (uint64_t)blocks.size());
 							Bytes expected = minimizer_section_bytes(minimizer, blocks, k, max);
-							CHECK_EQ(file.tellp(), (unsigned long)(beginning + expected.size()));
+							CHECK_EQ(file.tellp(), (uint64_t)(beginning + expected.size()));
 							sm.close();
 							file.close();
 

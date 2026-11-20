@@ -194,7 +194,7 @@ TEST_CASE("minimizer reference: write_compacted_sequence writes the same bytes a
 		const uint64_t data_size = rnd.between(0, 2);
 		std::string name = dir.file("remove.kff");
 		Bytes expected_section = {'m'};
-		long beginning = 0;
+		int64_t beginning = 0;
 		{
 			Kff_file file(name, "w");
 			file.set_indexation(false);

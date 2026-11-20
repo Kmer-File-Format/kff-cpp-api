@@ -4,7 +4,7 @@
 using namespace kfftest;
 
 struct MiniFile {
-	long beginning;
+	int64_t beginning;
 	std::string minimizer;
 	std::vector<Block> blocks;
 };
@@ -195,7 +195,7 @@ TEST_CASE("minimizer: the README example") {
 	const uint8_t encoding[4] = {0, 2, 3, 1};
 	TempDir dir;
 	std::string name = dir.file("readme_mini.kff");
-	long beginning = 0;
+	int64_t beginning = 0;
 	{
 		Kff_file file(name, "w");
 		file.set_indexation(false);

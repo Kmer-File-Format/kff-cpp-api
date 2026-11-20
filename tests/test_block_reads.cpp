@@ -60,7 +60,7 @@ TEST_CASE("block reads: raw blocks around the limits of the read cache") {
 				Bytes seq((k + max + 2) / 4 + 1);
 				Bytes data(max * data_size + 1);
 				Bytes seq_data((k + max + 2) / 4 + max * data_size + 1);
-				unsigned long position = file.tellp();
+				uint64_t position = file.tellp();
 				for (const Block & block : blocks) {
 					const uint64_t seq_bytes = (block.sequence.size() + 3) / 4;
 					const uint64_t counter_bytes = bytes_for_max(max);
@@ -124,7 +124,7 @@ TEST_CASE("block reads: minimizer blocks around the limits of the read cache") {
 					Bytes seq((k + max + 2) / 4 + 1);
 					Bytes data(max * data_size + 1);
 					Bytes seq_data((k + max + 2) / 4 + max * data_size + 8);
-					unsigned long position = file.tellp();
+					uint64_t position = file.tellp();
 					for (const Block & block : blocks) {
 						const std::string without = block.sequence.substr(0, block.mini_pos) + block.sequence.substr(block.mini_pos + m);
 						const uint64_t seq_bytes = (without.size() + 3) / 4;

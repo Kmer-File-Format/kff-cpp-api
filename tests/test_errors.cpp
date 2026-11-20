@@ -207,7 +207,7 @@ TEST_CASE("errors: undefined variable asked to the reader") {
 		sgv.close();
 		Section_Raw sr(&file);
 		const Bytes seq = encode("ACGTA");
-		sr.write_compacted_sequence(const_cast<uint8_t *>(seq.data()), 5, nullptr);
+		sr.write_compacted_sequence(seq.data(), 5, nullptr);
 		sr.close();
 		file.close();
 	}
@@ -268,7 +268,7 @@ TEST_CASE("errors: invalid blocks given to a raw section are rejected before any
 		Section_Raw sr(&file);
 		auto write = [&](const std::string & sequence) {
 			Bytes seq = encode(sequence);
-			sr.write_compacted_sequence(seq.data(), sequence.size(), const_cast<uint8_t *>(data.data()));
+			sr.write_compacted_sequence(seq.data(), sequence.size(), data.data());
 			written.push_back(sequence);
 		};
 		CHECK_THROWS_AS(write("ACGT"), kff::UsageError);            // shorter than k

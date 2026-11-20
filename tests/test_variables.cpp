@@ -8,7 +8,7 @@ using namespace kfftest;
 TEST_CASE("variables: section bytes, names are written in sorted order") {
 	TempDir dir;
 	std::string name = dir.file("vars.kff");
-	long beginning = 0;
+	int64_t beginning = 0;
 	{
 		Kff_file file(name, "w");
 		file.set_indexation(false);
@@ -22,7 +22,7 @@ TEST_CASE("variables: section bytes, names are written in sorted order") {
 		file.close();
 	}
 	Bytes bytes = read_file(name);
-	CHECK_EQ(beginning, (long)first_section_position());
+	CHECK_EQ(beginning, (int64_t)first_section_position());
 	Bytes expected = header_bytes();
 	expected += variables_bytes({{"data_size", 1}, {"k", 10}, {"max", 255}});
 	expected += Bytes{'K', 'F', 'F'};
@@ -122,7 +122,7 @@ TEST_CASE("variables: sections written in any order are read") {
 	CHECK_EQ(sgv.vars.at("k"), (uint64_t)10);
 	CHECK_EQ(sgv.vars.at("max"), (uint64_t)255);
 	CHECK_EQ(sgv.vars.at("data_size"), (uint64_t)1);
-	CHECK_EQ(file.tellp(), (unsigned long)(bytes.size() - 3));
+	CHECK_EQ(file.tellp(), (uint64_t)(bytes.size() - 3));
 }
 
 TEST_CASE("variables: copy to another file") {
