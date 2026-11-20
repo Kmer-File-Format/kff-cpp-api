@@ -10,10 +10,11 @@ struct Kmer {
 };
 
 /** File with raw and minimizer sections that change k, max and data_size */
-static std::vector<Kmer> write_mixed_file(const std::string & name, const uint8_t encoding[4]) {
+static std::vector<Kmer> write_mixed_file(const std::string & name, const uint8_t encoding[4], bool indexed = true) {
 	std::vector<Kmer> kmers;
 	Random rnd(30);
 	Kff_file file(name, "w");
+	file.set_indexation(indexed);
 	file.write_encoding(encoding[0], encoding[1], encoding[2], encoding[3]);
 
 	auto add_kmers = [&](const Block & block, uint64_t k, uint64_t data_size) {
@@ -65,12 +66,8 @@ static std::vector<Kmer> write_mixed_file(const std::string & name, const uint8_
 	return kmers;
 }
 
-TEST_CASE("reader: next_kmer enumerates every kmer and its data") {
-	TempDir dir;
-	const uint8_t encoding[4] = {2, 0, 3, 1};
-	std::string name = dir.file("mixed.kff");
-	std::vector<Kmer> expected = write_mixed_file(name, encoding);
-
+/** Enumerates the kmers of the file with next_kmer and compares them to the expected ones */
+static void check_next_kmer(const std::string & name, const std::vector<Kmer> & expected, const uint8_t encoding[4]) {
 	Kff_reader reader(name);
 	CHECK_EQ(reader.get_encoding()[0], encoding[0]);
 	CHECK_EQ(reader.get_encoding()[3], encoding[3]);
@@ -89,6 +86,41 @@ TEST_CASE("reader: next_kmer enumerates every kmer and its data") {
 	CHECK(!reader.next_kmer(kmer, data));
 	CHECK(kmer == nullptr);
 	CHECK(data == nullptr);
+}
+
+TEST_CASE("reader: next_kmer enumerates every kmer and its data") {
+	TempDir dir;
+	const uint8_t encoding[4] = {2, 0, 3, 1};
+	std::string name = dir.file("mixed.kff");
+	std::vector<Kmer> expected = write_mixed_file(name, encoding);
+	check_next_kmer(name, expected, encoding);
+}
+
+TEST_CASE("reader: next_kmer reads the last block of a file without footer") {
+	TempDir dir;
+	const uint8_t encoding[4] = {2, 0, 3, 1};
+	std::string name = dir.file("no_footer.kff");
+	std::vector<Kmer> expected = write_mixed_file(name, encoding, false);
+	Kff_file file(name, "r");
+	CHECK(file.footer == nullptr);
+	check_next_kmer(name, expected, encoding);
+
+	// Smallest case: one block of 3 kmers
+	{
+		Kff_file small(dir.file("small.kff"), "w");
+		small.set_indexation(false);
+		Section_GV sgv(&small);
+		sgv.write_var("k", 5);
+		sgv.write_var("max", 10);
+		sgv.write_var("data_size", 0);
+		sgv.close();
+		Section_Raw sr(&small);
+		Bytes seq = encode("ACGTACG");
+		sr.write_compacted_sequence(seq.data(), 7, nullptr);
+		sr.close();
+		small.close();
+	}
+	check_next_kmer(dir.file("small.kff"), {{"ACGTA", {}, 5}, {"CGTAC", {}, 5}, {"GTACG", {}, 5}}, DEFAULT_ENCODING);
 }
 
 TEST_CASE("reader: next_block returns whole blocks") {
