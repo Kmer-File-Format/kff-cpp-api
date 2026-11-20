@@ -1033,6 +1033,9 @@ Section_GV::Section_GV(Kff_file * file) : Section(file) {
 }
 
 void Section_GV::write_var(const string & var_name, uint64_t value) {
+	// The name is written as a C string: a null character would end it
+	if (var_name.find('\0') != string::npos)
+		throw_usage_error(this->file, "invalid name of variable (null character): \"" + var_name.substr(0, var_name.find('\0')) + "...\"");
 	this->vars[var_name] = value;
 	// A variable written twice is stored once
 	this->nb_vars = this->vars.size();
@@ -1276,6 +1279,38 @@ static KFF_ALWAYS_INLINE void check_mini_pos(const Kff_file * file, uint64_t min
 }
 
 
+/* Block of seq_size nucleotides given by the caller: seq_size - k + 1 kmers, from 1 to max, and a
+ * number that fits in the field of field_bytes bytes (when max is a power of 256, max kmers do not
+ * fit: the field has ceil(log2(max)) bits) */
+[[noreturn]] KFF_COLD static void throw_bad_block_size(const Kff_file * file, uint64_t seq_size, uint64_t k, uint64_t max) {
+	if (seq_size < k)
+		throw_usage_error(file, "sequence of " + to_string(seq_size) + " nucleotides, shorter than k = " + to_string(k));
+	const uint64_t nb_kmers = seq_size - k + 1;
+	if (nb_kmers > max)
+		throw_usage_error(file, "block of " + to_string(nb_kmers) + " kmers, more than max = " + to_string(max));
+	throw_usage_error(file, "block of " + to_string(nb_kmers) + " kmers: when max = " + to_string(max)
+		+ " is a power of 256, the field of the number of kmers holds at most max - 1");
+}
+
+static KFF_ALWAYS_INLINE void check_block_size(const Kff_file * file, uint64_t seq_size, uint64_t k, uint64_t max, uint8_t field_bytes) {
+	if (seq_size < k or seq_size - k >= max
+			or (field_bytes != 0 and field_bytes < 8 and ((seq_size - k + 1) >> (8 * field_bytes)) != 0))
+		throw_bad_block_size(file, seq_size, k, max);
+}
+
+/* Position of the minimizer given by the caller: its m nucleotides are in the seq_size
+ * nucleotides of the sequence */
+[[noreturn]] KFF_COLD static void throw_bad_mini_pos_to_write(const Kff_file * file, uint64_t mini_pos, uint64_t seq_size, uint64_t m) {
+	throw_usage_error(file, "minimizer at position " + to_string(mini_pos) + " in a sequence of "
+		+ to_string(seq_size) + " nucleotides (m = " + to_string(m) + ")");
+}
+
+static KFF_ALWAYS_INLINE void check_mini_pos_to_write(const Kff_file * file, uint64_t mini_pos, uint64_t seq_size, uint64_t m) {
+	if (mini_pos > seq_size - m)
+		throw_bad_mini_pos_to_write(file, mini_pos, seq_size, m);
+}
+
+
 // ----- Raw sequence section -----
 
 Section_Raw::Section_Raw(Kff_file * file) : Section(file){
@@ -1322,6 +1357,7 @@ uint32_t Section_Raw::read_section_header() {
 }
 
 void Section_Raw::write_compacted_sequence(uint8_t* seq, uint64_t seq_size, uint8_t * data_array) {
+	check_block_size(this->file, seq_size, this->k, this->max, this->nb_kmers_bytes);
 	uint64_t nb_kmers = seq_size - k + 1;
 	uint64_t seq_bytes_needed = (seq_size + 3) / 4;
 	uint64_t data_bytes_needed = data_size * nb_kmers;
@@ -1596,6 +1632,9 @@ uint32_t Section_Minimizer::read_section_header() {
 }
 
 void Section_Minimizer::write_compacted_sequence_without_mini(uint8_t* seq, uint64_t seq_size, uint64_t mini_pos, uint8_t * data_array) {
+	// seq_size nucleotides without the minimizer, seq_size + m with it
+	check_block_size(this->file, seq_size + this->m, this->k, this->max, this->nb_kmers_bytes);
+	check_mini_pos_to_write(this->file, mini_pos, seq_size + this->m, this->m);
 	uint64_t nb_kmers = seq_size + m - k + 1;
 	uint64_t seq_bytes_needed = bytes_from_bit_array(2, seq_size);
 	uint64_t data_bytes_needed = bytes_from_bit_array(data_size*8, nb_kmers);
@@ -1811,6 +1850,8 @@ static void remove_minimizer(uint8_t * no_mini, const uint8_t * seq, uint64_t se
 
 
 void Section_Minimizer::write_compacted_sequence (uint8_t* seq, uint64_t seq_size, uint64_t mini_pos, uint8_t * data_array) {
+	check_block_size(this->file, seq_size, this->k, this->max, this->nb_kmers_bytes);
+	check_mini_pos_to_write(this->file, mini_pos, seq_size, this->m);
 	const uint64_t no_mini_size = seq_size - m;
 	const uint64_t nb_kmers = no_mini_size + m - k + 1;
 	const uint64_t seq_bytes_needed = bytes_from_bit_array(2, no_mini_size);

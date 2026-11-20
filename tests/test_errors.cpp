@@ -258,3 +258,122 @@ TEST_CASE("errors: the destructor reports the error of its closing on stderr") {
 	CHECK(outputs.err.str().find(name) != std::string::npos);
 	CHECK(outputs.err.str().find("cannot create the file") != std::string::npos);
 }
+
+/** File with the variables of a section: k, max, data_size and m */
+static void declare(Kff_file & file, uint64_t k, uint64_t max, uint64_t data_size, uint64_t m = 0) {
+	Section_GV sgv(&file);
+	sgv.write_var("k", k);
+	sgv.write_var("max", max);
+	sgv.write_var("data_size", data_size);
+	if (m > 0)
+		sgv.write_var("m", m);
+	sgv.close();
+}
+
+TEST_CASE("errors: invalid blocks given to a raw section are rejected before any writing") {
+	TempDir dir;
+	const std::string name = dir.file("raw.kff");
+	Random rnd(70);
+	const Bytes data = rnd.bytes(300);
+	std::vector<std::string> written;
+	{
+		Kff_file file(name, "w");
+		declare(file, 5, 10, 1);
+		Section_Raw sr(&file);
+		auto write = [&](const std::string & sequence) {
+			Bytes seq = encode(sequence);
+			sr.write_compacted_sequence(seq.data(), sequence.size(), const_cast<uint8_t *>(data.data()));
+			written.push_back(sequence);
+		};
+		CHECK_THROWS_AS(write("ACGT"), kff::UsageError);            // shorter than k
+		CHECK_THROWS_AS(write(""), kff::UsageError);
+		CHECK_THROWS_AS(write(rnd.sequence(15)), kff::UsageError);  // 11 kmers > max = 10
+		write(rnd.sequence(14));                                     // 10 kmers
+		write(rnd.sequence(5));                                      // 1 kmer
+		sr.close();
+		file.close();
+	}
+	Kff_file file(name, "r");
+	Section_GV sgv(&file);
+	Section_Raw sr(&file);
+	CHECK_EQ(sr.nb_blocks, (uint64_t)written.size());
+	Bytes seq(10), block_data(10);
+	for (const std::string & sequence : written) {
+		CHECK_EQ(sr.read_compacted_sequence(seq.data(), block_data.data()), (uint64_t)(sequence.size() - 4));
+		CHECK_EQ(decode(seq, sequence.size()), sequence);
+	}
+}
+
+TEST_CASE("errors: max kmers do not fit in the field when max is a power of 256") {
+	TempDir dir;
+	for (uint64_t max : {256, 65536}) {
+		Kff_file file(dir.file("power.kff"), "w");
+		declare(file, 5, max, 0);
+		Section_Raw sr(&file);
+		Random rnd(71);
+		Bytes full = encode(rnd.sequence(max + 4));        // max kmers
+		Bytes almost = encode(rnd.sequence(max + 3));      // max - 1 kmers
+		CHECK_THROWS_AS(sr.write_compacted_sequence(full.data(), max + 4, nullptr), kff::UsageError);
+		sr.write_compacted_sequence(almost.data(), max + 3, nullptr);
+		sr.close();
+		file.close(false);
+	}
+	// max = 255 and 257: max kmers fit
+	for (uint64_t max : {255, 257}) {
+		Kff_file file(dir.file("other.kff"), "w");
+		declare(file, 5, max, 0);
+		Section_Raw sr(&file);
+		Bytes full = encode(Random(72).sequence(max + 4));
+		sr.write_compacted_sequence(full.data(), max + 4, nullptr);
+		sr.close();
+		file.close(false);
+	}
+}
+
+TEST_CASE("errors: invalid blocks given to a minimizer section are rejected") {
+	TempDir dir;
+	Kff_file file(dir.file("mini.kff"), "w");
+	declare(file, 10, 20, 1, 4);
+	Section_Minimizer sm(&file);
+	Bytes mini = encode("ACGT");
+	sm.write_minimizer(mini.data());
+	Bytes data(100, 1);
+	Random rnd(73);
+	// Full sequences (with the minimizer): 14 nucleotides, minimizer at positions 0 to 10
+	Bytes seq = encode(rnd.sequence(14));
+	sm.write_compacted_sequence(seq.data(), 14, 10, data.data());
+	CHECK_THROWS_AS(sm.write_compacted_sequence(seq.data(), 14, 11, data.data()), kff::UsageError);
+	CHECK_THROWS_AS(sm.write_compacted_sequence(seq.data(), 9, 0, data.data()), kff::UsageError);
+	Bytes long_seq = encode(rnd.sequence(30));  // 21 kmers > max = 20
+	CHECK_THROWS_AS(sm.write_compacted_sequence(long_seq.data(), 30, 0, data.data()), kff::UsageError);
+	// Sequences without the minimizer: 10 nucleotides, minimizer inserted at positions 0 to 10
+	Bytes without = encode(rnd.sequence(10));
+	sm.write_compacted_sequence_without_mini(without.data(), 10, 10, data.data());
+	CHECK_THROWS_AS(sm.write_compacted_sequence_without_mini(without.data(), 10, 11, data.data()), kff::UsageError);
+	CHECK_THROWS_AS(sm.write_compacted_sequence_without_mini(without.data(), 5, 0, data.data()), kff::UsageError);
+	CHECK_EQ(sm.nb_blocks, (uint64_t)2);
+	sm.close();
+	file.close();
+	Kff_reader reader(dir.file("mini.kff"));
+	uint64_t nb_kmers = 0;
+	uint8_t * kmer = nullptr;
+	uint8_t * kmer_data = nullptr;
+	while (reader.next_kmer(kmer, kmer_data))
+		nb_kmers += 1;
+	CHECK_EQ(nb_kmers, (uint64_t)10);
+}
+
+TEST_CASE("errors: a variable name with a null character is rejected") {
+	TempDir dir;
+	Kff_file file(dir.file("names.kff"), "w");
+	Section_GV sgv(&file);
+	CHECK_THROWS_AS(sgv.write_var(std::string("a\0b", 3), 1), kff::UsageError);
+	sgv.write_var("", 2);
+	sgv.write_var("a", 1);
+	sgv.close();
+	file.close();
+	Kff_file in(dir.file("names.kff"), "r");
+	Section_GV in_sgv(&in);
+	CHECK_EQ(in_sgv.vars.size(), (size_t)2);
+	CHECK_EQ(in_sgv.vars.at(""), (uint64_t)2);
+}
