@@ -1,0 +1,72 @@
+# Continuous integration: build and tests on Linux (GCC, Clang), macOS and Windows (MSVC), warnings
+# as errors (GCC), sanitizers and coverage of the library.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux GCC
+            os: ubuntu-latest
+            cmake_options: -DCMAKE_CXX_COMPILER=g++
+          - name: Linux Clang
+            os: ubuntu-latest
+            cmake_options: -DCMAKE_CXX_COMPILER=clang++
+          - name: macOS Clang
+            os: macos-latest
+            cmake_options: ""
+          - name: Windows MSVC
+            os: windows-latest
+            cmake_options: -DKFF_BUILD_BENCHMARKS=OFF
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_options }}
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+      - name: Test
+        run: ctest --test-dir build --build-config Release --output-on-failure
+
+  warnings:
+    name: Warnings as errors (GCC)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-Wall -Wextra -Wpedantic -Werror"
+      - run: cmake --build build --parallel 4
+      - name: Header alone, C++11 to C++20
+        run: |
+          echo '#include "kff_io.hpp"' > header.cpp
+          for std in c++11 c++14 c++17 c++20; do
+            g++ -std=$std -Wall -Wextra -Wpedantic -Werror -I. -fsyntax-only header.cpp
+          done
+
+  sanitizers:
+    name: AddressSanitizer and UndefinedBehaviorSanitizer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DKFF_BUILD_BENCHMARKS=OFF
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+      - run: cmake --build build --parallel 4
+      - run: ctest --test-dir build --output-on-failure
+
+  coverage:
+    name: Coverage of the library by the tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install gcovr
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DKFF_BUILD_BENCHMARKS=OFF -DCMAKE_CXX_FLAGS="--coverage"
+      - run: cmake --build build --parallel 4
+      - run: ctest --test-dir build --output-on-failure
+      - run: gcovr --root . --filter kff_io.cpp --print-summary --fail-under-line 95 build

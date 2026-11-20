@@ -18,7 +18,6 @@
 #include <string>
 #include <vector>
 
-#include <unistd.h>
 
 #include "kff_io.hpp"
 
@@ -34,8 +33,9 @@ public:
 
 	TempDir() {
 		static std::atomic<int> counter{0};
-		path = fs::temp_directory_path() /
-		       ("kff-tests-" + std::to_string(getpid()) + "-" + std::to_string(counter++));
+		// Name unique to this run of the tests (no getpid(): not on every platform)
+		static const std::string run = std::to_string(std::random_device{}());
+		path = fs::temp_directory_path() / ("kff-tests-" + run + "-" + std::to_string(counter++));
 		fs::remove_all(path);
 		fs::create_directories(path);
 	}
