@@ -184,3 +184,39 @@ TEST_CASE("lifecycle: a section that cannot be opened does not stay open") {
 	}
 	CHECK_EQ(count_kmers(name), (uint64_t)2);
 }
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <csignal>
+#include <sys/resource.h>
+
+TEST_CASE("lifecycle: a discarded file is deleted even when its writing fails") {
+	// Files limited to 300 KB, as a full disk: the saving of the buffer (1 MB) fails
+	TempDir dir;
+	const std::string name = dir.file("full.kff");
+	struct rlimit previous;
+	getrlimit(RLIMIT_FSIZE, &previous);
+	void (*previous_handler)(int) = std::signal(SIGXFSZ, SIG_IGN);
+	struct rlimit limited = previous;
+	limited.rlim_cur = 300 * 1024;
+	setrlimit(RLIMIT_FSIZE, &limited);
+	bool io_error = false;
+	{
+		CapturedOutputs outputs;
+		try {
+			Kff_file file(name, "w");
+			declare(file);
+			Section_Raw sr(&file);
+			for (int i = 0; i < 200000; i++)
+				write_block(sr, 10);
+		} catch (const kff::IoError &) {
+			io_error = true;
+		}
+		// The exception reports the error: the destructor prints nothing
+		CHECK_EQ(outputs.err.str(), std::string());
+	}
+	setrlimit(RLIMIT_FSIZE, &previous);
+	std::signal(SIGXFSZ, previous_handler);
+	CHECK(io_error);
+	CHECK(!fs::exists(name));
+}
+#endif

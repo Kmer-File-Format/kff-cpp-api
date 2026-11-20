@@ -334,6 +334,9 @@ void Kff_file::close(bool write_buffer) {
 	}
 
 	if (this->is_writer) {
+		// A discarded file is deleted at the destruction even if its last writings fail
+		if (not write_buffer)
+			this->delete_on_destruction = true;
 		try {
 			// File closed just after its fixed header (signature, version, encoding, flags):
 			// the header is completed with empty metadata. The bytes that the caller wrote
@@ -362,8 +365,6 @@ void Kff_file::close(bool write_buffer) {
 					throw_io_error(this, "cannot write the file");
 				this->file_size += this->next_free;
 				this->next_free = 0;
-			} else {
-				this->delete_on_destruction = true;
 			}
 
 			if (this->fs.is_open()) {
@@ -397,12 +398,13 @@ void Kff_file::close(bool write_buffer) {
 
 Kff_file::~Kff_file() {
 	// A destructor cannot throw: the error of the closing is reported on stderr, as the last
-	// way to report it. Calling close() before the destruction gives the error as an exception.
+	// way to report it, unless an exception in flight already reports an error. Calling close()
+	// before the destruction gives the error as an exception.
+	const bool unwinding = std::uncaught_exceptions() > 0;
 	try {
 		if (this->is_writer and this->section_open) {
 			// A section was not closed (forgotten, or an exception left it): the file is not
-			// finished, it is discarded. The error is reported if no exception reports it.
-			const bool unwinding = std::uncaught_exceptions() > 0;
+			// finished, it is discarded
 			this->close(false);
 			if (not unwinding)
 				cerr << "kff-cpp-api: " << this->filename << ": a section was not closed, the unfinished file is deleted" << endl;
@@ -410,11 +412,14 @@ Kff_file::~Kff_file() {
 			this->close();
 		}
 	} catch (const std::exception & e) {
-		cerr << "kff-cpp-api: error when the destructor closes the file: " << e.what() << endl;
+		if (not unwinding)
+			cerr << "kff-cpp-api: error when the destructor closes the file: " << e.what() << endl;
 	}
 
 	delete[] this->file_buffer;
-	if (this->delete_on_destruction and this->file_size > 0) {
+	// Discarded file: deleted if it was created on the disk (writing_started is reset when the
+	// file is opened again for reading, file_size then counts the bytes saved on the disk)
+	if (this->delete_on_destruction and (this->writing_started or this->file_size > 0)) {
 		remove(this->filename.c_str());
 	}
 
