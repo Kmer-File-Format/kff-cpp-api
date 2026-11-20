@@ -79,7 +79,7 @@ TEST_CASE("minimizer: section bytes and round trip for many k, m, max and data s
 						Section_GV sgv(&file);
 						Section_Minimizer sm(&file);
 						CHECK_EQ(sm.k, k);
-						CHECK_EQ(sm.m, (uint8_t)m);
+						CHECK_EQ(sm.m, (uint64_t)m);
 						CHECK_EQ(decode(sm.minimizer, m), mf.minimizer);
 						Bytes seq(seq_capacity), data(data_capacity);
 						for (const Block & block : mf.blocks) {
@@ -270,5 +270,54 @@ TEST_CASE("minimizer: the move assignment keeps the field widths of the moved se
 			CHECK_EQ(decode(seq, block.sequence.size()), block.sequence);
 		}
 		small.close(false);
+	}
+}
+
+TEST_CASE("minimizer: minimizers longer than 255 nucleotides") {
+	// m was stored on 8 bits: m = 260 became 4
+	TempDir dir;
+	Random rnd(15);
+	for (uint64_t m : {255, 256, 260, 1100}) {
+		const uint64_t k = m + 40;
+		const uint64_t max = 6;
+		const std::string name = dir.file("long_minimizer.kff");
+		const std::string minimizer = rnd.sequence(m);
+		std::vector<Block> blocks;
+		int64_t beginning = 0;
+		{
+			Kff_file file(name, "w");
+			file.set_indexation(false);
+			Section_GV sgv(&file);
+			sgv.write_var("k", k);
+			sgv.write_var("m", m);
+			sgv.write_var("max", max);
+			sgv.write_var("data_size", 1);
+			sgv.close();
+			Section_Minimizer sm(&file);
+			beginning = sm.beginning;
+			CHECK_EQ(sm.m, m);
+			Bytes mini = encode(minimizer);
+			sm.write_minimizer(mini.data());
+			for (uint64_t nb_kmers = 1; nb_kmers <= max; nb_kmers++) {
+				blocks.push_back(random_block(rnd, k, nb_kmers, 1, minimizer));
+				Bytes seq = encode(blocks.back().sequence);
+				sm.write_compacted_sequence(seq.data(), blocks.back().sequence.size(), blocks.back().mini_pos, blocks.back().data.data());
+			}
+			sm.close();
+			file.close();
+		}
+		const Bytes bytes = read_file(name);
+		const Bytes expected = minimizer_section_bytes(minimizer, blocks, k, max);
+		CHECK(slice(bytes, beginning, beginning + expected.size()) == expected);
+
+		Kff_file file(name, "r");
+		Section_GV sgv(&file);
+		Section_Minimizer sm(&file);
+		CHECK_EQ(decode(sm.minimizer, m), minimizer);
+		Bytes seq((k + max + 2) / 4 + 1), data(max);
+		for (const Block & block : blocks) {
+			CHECK_EQ(sm.read_compacted_sequence(seq.data(), data.data()), (uint64_t)(block.sequence.size() - k + 1));
+			CHECK_EQ(decode(seq, block.sequence.size()), block.sequence);
+		}
 	}
 }

@@ -559,7 +559,7 @@ private:
 	uint32_t read_section_header();
 
 public:
-	uint8_t m;
+	uint64_t m;
 	Section_Minimizer(Kff_file * file);
 	Section_Minimizer& operator= ( Section_Minimizer && sm);
 	~Section_Minimizer();
