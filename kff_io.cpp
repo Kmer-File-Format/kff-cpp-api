@@ -203,9 +203,7 @@ Kff_file::Kff_file(const string & filename, const string & mode) {
 	this->writing_started = false;
 	this->next_free = 0;
 	this->buffer_size = 1 << 10; // 1 KB
-	// this->buffer_size = 1 << 4;
 	this->max_buffer_size = 1 << 20; // 1 MB
-	// this->max_buffer_size = 1 << 6;
 	this->file_buffer = new uint8_t[this->buffer_size];
 	this->file_size = 0;
 	this->delete_on_destruction = false;
@@ -521,7 +519,6 @@ void Kff_file::index_discovery() {
 	}
 
 	this->header_over = header_over;
-	this->index_discovery_ended = true;
 
 	this->jump_to(current_pos);
 }
@@ -854,7 +851,7 @@ void Kff_file::jump_to(uint64_t position, bool from_end) {
 		this->fs.seekp(position);
 	}
 	// Jump into the buffer
-	else /*if (this->current_position < this->file_size)*/ {
+	else {
 		this->fs.seekg(0, this->fs.end);
 	}
 	this->current_position = position;
@@ -1208,12 +1205,6 @@ void Section_Index::register_section(char section_type, int64_t pos) {
 void Section_Index::set_next_index(int64_t index) {
 	this->next_index = index;
 }
-
-// void Section_Index::copy(Kff_file * file) {
-// 	cerr << "You are trying to copy an index from a file to another. ";
-// 	cerr << "As the positions can be different between the files, this operation is not allowed." << endl;
-// 	exit(2);
-// }
 
 void Section_Index::close() {
 	if (this->file == nullptr)
@@ -1656,12 +1647,6 @@ Section_Minimizer& Section_Minimizer::operator= ( Section_Minimizer && sm) {
 void Section_Minimizer::write_minimizer(const uint8_t * minimizer) {
 	check_not_closed(this);
 	this->file->write_at(minimizer, this->nb_bytes_mini, this->beginning+1);
-
-	// uint64_t pos = file->fs.tellp();
-	// file->fs.seekp(this->beginning+1);
-	// file->fs.write((char *)minimizer, this->nb_bytes_mini);
-	// memcpy(this->minimizer, minimizer, this->nb_bytes_mini);
-	// file->fs.seekp(pos);
 }
 
 uint32_t Section_Minimizer::read_section_header() {
@@ -1768,7 +1753,6 @@ uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq, u
 	// 4 - Read the data
 	uint64_t data_bytes_needed = bytes_from_bit_array(data_size*8, nb_kmers_in_block);
 	file->read(data, data_bytes_needed);
-	// cout << data_bytes_needed << endl;
 
 	this->remaining_blocks -= 1;
 	return nb_kmers_in_block;
