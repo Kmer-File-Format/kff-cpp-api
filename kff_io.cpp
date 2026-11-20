@@ -1517,22 +1517,20 @@ uint64_t Section_Raw::read_compacted_sequence(uint8_t* seq_data) {
 
 void Section_Raw::copy(Kff_file * file) {
 	const uint64_t max_nucl = this->k + this->max - 1;
-	uint8_t * seq_buffer = new uint8_t[(max_nucl + 3) / 4];
-	uint8_t * data_buffer = new uint8_t[this->max * this->data_size];
+	std::vector<uint8_t> seq_buffer((max_nucl + 3) / 4);
+	std::vector<uint8_t> data_buffer(this->max * this->data_size);
 
 	// Open the copy
 	Section_Raw sr(file);
-	// Copy all the variables
-	for (uint64_t i=0 ; i<this->nb_blocks ; i++) {
+	// Copy the blocks not read yet
+	while (this->remaining_blocks > 0) {
 		// Read
-		uint64_t size = this->read_compacted_sequence(seq_buffer, data_buffer);
+		uint64_t size = this->read_compacted_sequence(seq_buffer.data(), data_buffer.data());
 		// Rewrite
-		sr.write_compacted_sequence(seq_buffer, this->k + size - 1, data_buffer);
+		sr.write_compacted_sequence(seq_buffer.data(), this->k + size - 1, data_buffer.data());
 	}
-	// Clos the copy
+	// Close the copy
 	sr.close();
-	delete[] seq_buffer;
-	delete[] data_buffer;
 }
 
 
@@ -1826,25 +1824,23 @@ uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq_da
 
 void Section_Minimizer::copy(Kff_file * file) {
 	const uint64_t max_nucl = this->k + this->max - 1;
-	uint8_t * seq_buffer = new uint8_t[(max_nucl + 3) / 4];
-	uint8_t * data_buffer = new uint8_t[this->max * this->data_size];
+	std::vector<uint8_t> seq_buffer((max_nucl + 3) / 4);
+	std::vector<uint8_t> data_buffer(this->max * this->data_size);
 	uint64_t mini_pos = 0;
 
 	// Open the copy
 	Section_Minimizer sm(file);
 	sm.write_minimizer(this->minimizer);
 
-	// Copy all the variables
-	for (uint64_t i=0 ; i<this->nb_blocks ; i++) {
+	// Copy the blocks not read yet
+	while (this->remaining_blocks > 0) {
 		// Read
-		uint64_t size = this->read_compacted_sequence_without_mini(seq_buffer, data_buffer, mini_pos);
+		uint64_t size = this->read_compacted_sequence_without_mini(seq_buffer.data(), data_buffer.data(), mini_pos);
 		// Rewrite
-		sm.write_compacted_sequence_without_mini(seq_buffer, this->k + size - 1 - this->m, mini_pos, data_buffer);
+		sm.write_compacted_sequence_without_mini(seq_buffer.data(), this->k + size - 1 - this->m, mini_pos, data_buffer.data());
 	}
-	// Clos the copy
+	// Close the copy
 	sm.close();
-	delete[] seq_buffer;
-	delete[] data_buffer;
 }
 
 void Section_Minimizer::jump_sequence() {
