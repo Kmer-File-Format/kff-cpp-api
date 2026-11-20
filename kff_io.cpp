@@ -1978,9 +1978,14 @@ void Kff_reader::read_next_block() {
 }
 
 bool Kff_reader::has_next() {
-	if (current_section == NULL and (file->end_position > file->tellp()))
-		read_until_first_section_block();
-	return file->end_position > file->tellp();
+	// Kmers of the current block not returned yet. The block is already read: the position in
+	// the file can be the end of the file when there is no footer.
+	if (this->remaining_kmers > 0)
+		return true;
+	// Next section that contains blocks
+	if (this->current_section == NULL)
+		this->read_until_first_section_block();
+	return this->current_section != NULL;
 }
 
 uint64_t Kff_reader::next_block(uint8_t* & sequence, uint8_t* & data) {
