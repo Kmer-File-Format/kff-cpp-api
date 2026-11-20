@@ -61,7 +61,7 @@ using uint = unsigned long;
 #define KFF_FORMAT_VERSION_MINOR 0
 // Version of this library (kff-cpp-api). The version of the CMake project is read here.
 #define KFF_API_VERSION_MAJOR 1
-#define KFF_API_VERSION_MINOR 1
+#define KFF_API_VERSION_MINOR 2
 // Former names of the version of the format, kept for the existing code
 #define KFF_VERSION_MAJOR KFF_FORMAT_VERSION_MAJOR
 #define KFF_VERSION_MINOR KFF_FORMAT_VERSION_MINOR

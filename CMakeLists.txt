@@ -34,9 +34,11 @@ include(GNUInstallDirs)
 
 add_library(kff kff_io.cpp)
 add_library(kff::kff ALIAS kff)
+# The classes expose their data members: their layout can change between minor versions, so the
+# shared library is named after the major and minor versions (libkff.so.1.2)
 set_target_properties(kff PROPERTIES
     VERSION ${PROJECT_VERSION}
-    SOVERSION ${PROJECT_VERSION_MAJOR}
+    SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
 )
 
 # The library is compiled in C++17; the public header only needs C++11.
