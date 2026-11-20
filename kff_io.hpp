@@ -13,6 +13,7 @@
 #include <fstream>
 #include <unordered_map>
 #include <map>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -682,13 +683,13 @@ public:
 
 class Kff_reader {
 private:
-	// Space alocated for copying the current kmer given to the user.
-	uint8_t * current_kmer;
-	// Current sequence
-	uint8_t * current_seq_data;
-	// uint8_t * current_sequence;
-	// Current sequence shifted to match the 4 different alignements
-	uint8_t ** current_shifts;
+	// Copy of the kmer returned by next_kmer()
+	std::vector<uint8_t> kmer_buffer;
+	// Block being enumerated: its sequence (right aligned, as in the file), then its data
+	std::vector<uint8_t> block_buffer;
+	// Sequence of the block shifted to the right by 1, 2 and 3 nucleotides. Every kmer ends on a
+	// byte boundary in the sequence or in one of its shifts, from where it is copied.
+	std::vector<uint8_t> shift_buffers[3];
 	// Size in nucleotides of current sequence
 	uint64_t current_seq_nucleotides;
 	// Size in bytes of current sequence
@@ -697,26 +698,32 @@ private:
 	uint64_t current_seq_kmers;
 	// Number of kmer remaining in the current block
 	uint64_t remaining_kmers;
-	// Data array for the current block
-	// uint8_t * current_data;
-	// Section currently readed.
-	Block_section_reader * current_section;
+	// Section being read, nullptr between sections
+	std::unique_ptr<Block_section_reader> current_section;
 	// Remaining blocks before end of the section
 	uint64_t remaining_blocks;
 
 
 	void read_until_first_section_block();
 	void read_next_block();
+	void update_variables();
+	void end_of_block();
+	void swap(Kff_reader & other) noexcept;
 
 public:
 	uint64_t k;
 	uint64_t data_size;
 	uint64_t max;
-	
+
 	Kff_file * file;
-	
+
 	Kff_reader(std::string filename);
 	~Kff_reader();
+	// A reader owns its file: it can be moved, not copied
+	Kff_reader(const Kff_reader &) = delete;
+	Kff_reader & operator=(const Kff_reader &) = delete;
+	Kff_reader(Kff_reader && other) noexcept;
+	Kff_reader & operator=(Kff_reader && other) noexcept;
 
 	bool has_next();
 	uint64_t next_block(uint8_t* & sequence, uint8_t* & data);

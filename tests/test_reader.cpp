@@ -1,3 +1,5 @@
+#include <type_traits>
+
 #include "framework.hpp"
 #include "helpers.hpp"
 
@@ -176,4 +178,42 @@ TEST_CASE("reader: file without kmer") {
 	uint8_t * kmer = nullptr;
 	uint8_t * data = nullptr;
 	CHECK(!reader.next_kmer(kmer, data));
+}
+
+static_assert(!std::is_copy_constructible<Kff_reader>::value, "a reader owns its file: no copy");
+static_assert(!std::is_copy_assignable<Kff_reader>::value, "a reader owns its file: no copy");
+static_assert(std::is_nothrow_move_constructible<Kff_reader>::value, "a reader can be moved");
+static_assert(std::is_nothrow_move_assignable<Kff_reader>::value, "a reader can be moved");
+
+TEST_CASE("reader: a reader moved during the enumeration continues where it was") {
+	TempDir dir;
+	const uint8_t encoding[4] = {2, 0, 3, 1};
+	std::string name = dir.file("moved.kff");
+	std::vector<Kmer> expected = write_mixed_file(name, encoding);
+
+	Kff_reader first = Kff_reader(name);
+	uint8_t * kmer = nullptr;
+	uint8_t * data = nullptr;
+	size_t idx = 0;
+	// Part of the kmers with the first reader, the rest with readers it is moved into
+	for (; idx < 30; idx++) {
+		CHECK(first.next_kmer(kmer, data));
+		CHECK_EQ(decode(kmer, first.k, encoding), expected[idx].sequence);
+	}
+	Kff_reader second(std::move(first));
+	for (; idx < 100; idx++) {
+		CHECK(second.next_kmer(kmer, data));
+		CHECK_EQ(decode(kmer, second.k, encoding), expected[idx].sequence);
+	}
+	Kff_reader third(dir.file("moved.kff"));
+	third = std::move(second);
+	while (third.next_kmer(kmer, data)) {
+		CHECK(idx < expected.size());
+		CHECK_EQ(decode(kmer, third.k, encoding), expected[idx].sequence);
+		CHECK_EQ(Bytes(data, data + third.data_size), expected[idx].data);
+		idx += 1;
+	}
+	CHECK_EQ(idx, expected.size());
+	// The readers moved from only need to be destroyed
+	CHECK(first.file == nullptr);
 }
