@@ -186,7 +186,7 @@ TEST_CASE("minimizer: missing m is detected") {
 	sgv.write_var("max", 5);
 	sgv.write_var("data_size", 0);
 	sgv.close();
-	CHECK_THROWS_AS(Section_Minimizer section(&file), const char *);
+	CHECK_THROWS_AS(Section_Minimizer section(&file), kff::UsageError);
 	file.close();
 }
 

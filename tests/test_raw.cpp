@@ -182,17 +182,17 @@ TEST_CASE("raw: missing variables are detected") {
 	sgv.write_var("k", 5);
 	sgv.write_var("max", 5);
 	sgv.close();
-	CHECK_THROWS_AS(Section_Raw section(&file), const char *);
+	CHECK_THROWS_AS(Section_Raw section(&file), kff::UsageError);
 	Section_GV sgv2(&file);
 	sgv2.write_var("max", 5);
 	sgv2.write_var("data_size", 5);
 	sgv2.close();
-	CHECK_THROWS_AS(Section_Raw section(&file), const char *);
+	CHECK_THROWS_AS(Section_Raw section(&file), kff::UsageError);
 	Section_GV sgv3(&file);
 	sgv3.write_var("k", 5);
 	sgv3.write_var("data_size", 5);
 	sgv3.close();
-	CHECK_THROWS_AS(Section_Raw section(&file), const char *);
+	CHECK_THROWS_AS(Section_Raw section(&file), kff::UsageError);
 	file.close();
 }
 

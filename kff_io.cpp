@@ -1,19 +1,55 @@
-#include <cstdint>
-#include <iostream>
 #include <cassert>
+#include <cerrno>
+#include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <iostream>
 #include <sstream>
 #include <stdexcept>
-#include <cstdint>
-#include <math.h>
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <vector>
 
 #include "kff_io.hpp"
 
 using namespace std;
+
+
+// ----- Errors -----
+
+namespace {
+
+/* Reason given by the system for the last failure, as " (reason)", or "" when there is none */
+string system_reason() {
+	if (errno == 0)
+		return "";
+	return string(" (") + strerror(errno) + ")";
+}
+
+/* Section type for the messages: 'v' for a printable character, its value otherwise */
+string type_name(char type) {
+	const unsigned char value = static_cast<unsigned char>(type);
+	if (value >= 0x20 and value < 0x7F)
+		return string("'") + type + "'";
+	return "of value " + to_string(value);
+}
+
+/* Error in the content of the file at the given position */
+[[noreturn]] void throw_format_error(const Kff_file * file, uint64_t position, const string & what) {
+	throw kff::FormatError(file->filename + ": byte " + to_string(position) + ": " + what);
+}
+
+[[noreturn]] void throw_usage_error(const Kff_file * file, const string & what) {
+	throw kff::UsageError(file->filename + ": " + what);
+}
+
+[[noreturn]] void throw_io_error(const Kff_file * file, const string & what) {
+	throw kff::IoError(file->filename + ": " + what + system_reason());
+}
+
+} // namespace
 
 
 // Utils
@@ -171,11 +207,10 @@ void Kff_file::open(string mode) {
 		// If no info on the file
 		if (this->file_size == 0 and this->next_free == 0) {
 			// Open the fp
+			errno = 0;
 			this->fs.open(this->filename, fstream::binary | fstream::in);
-			if (this->fs.fail()) {
-				std::string msg = "Cannot open file " + this->filename;
-				throw std::runtime_error(msg);
-			}
+			if (this->fs.fail())
+				throw_io_error(this, "cannot open the file");
 			// Compute the file length
 			long position = this->fs.tellp();
 			this->fs.seekg(0, this->fs.end);
@@ -184,8 +219,7 @@ void Kff_file::open(string mode) {
 			this->fs.seekg(0, this->fs.beg);
 		}
 	} else {
-		cerr << "Unsupported mode " << mode << endl;
-		exit(1);
+		throw_usage_error(this, "unknown opening mode \"" + mode + "\" (\"r\" to read, \"w\" to write)");
 	}
 
 	this->tmp_closed = false;
@@ -213,20 +247,21 @@ void Kff_file::open(string mode) {
 	else if (this->is_reader) {
 		// Header integrity marker
 		uint8_t buff[4];
+		if (this->file_size + this->next_free < 3)
+			throw_format_error(this, 0, "not a KFF file (shorter than its signature)");
 		this->read(buff, 3);
-		if (buff[0] != 'K' or buff[1] != 'F' or buff[2] != 'F') {
-			cerr << "Absent KFF signature at the beginning of the file." << endl;
-			cerr << "Please check that the file is not corrupted" << endl;
-			throw "Absent signature at the beginning";
-		}
+		if (buff[0] != 'K' or buff[1] != 'F' or buff[2] != 'F')
+			throw_format_error(this, 0, "not a KFF file (no KFF signature at the beginning)");
 
 		// Version reading
 		this->read(&this->major_version, 1);
 		this->read(&this->minor_version, 1);
-		if (KFF_FORMAT_VERSION_MAJOR < this->major_version or (KFF_FORMAT_VERSION_MAJOR == this->major_version and KFF_FORMAT_VERSION_MINOR < this->minor_version)) {
-			cerr << "This library (kff-cpp-api " << KFF_API_VERSION_MAJOR << "." << KFF_API_VERSION_MINOR << ") reads the KFF format up to version " << KFF_FORMAT_VERSION_MAJOR << "." << KFF_FORMAT_VERSION_MINOR << ": it can't read files written in version " << (uint)this->major_version << "." << (uint)this->minor_version << endl;
-			throw "Unexpected version number";
-		}
+		if (KFF_FORMAT_VERSION_MAJOR < this->major_version or (KFF_FORMAT_VERSION_MAJOR == this->major_version and KFF_FORMAT_VERSION_MINOR < this->minor_version))
+			throw_format_error(this, 3, "file in version " + to_string(this->major_version) + "."
+				+ to_string(this->minor_version) + " of the KFF format, this library (kff-cpp-api "
+				+ to_string(KFF_API_VERSION_MAJOR) + "." + to_string(KFF_API_VERSION_MINOR)
+				+ ") reads the versions up to " + to_string(KFF_FORMAT_VERSION_MAJOR) + "."
+				+ to_string(KFF_FORMAT_VERSION_MINOR));
 		// Encoding load
 		this->read_encoding();
 		// Read global flags
@@ -247,11 +282,8 @@ void Kff_file::open(string mode) {
 		this->end_position = this->tellp();
 		this->read(buff, 3);
 		this->jump_to(saved_position);
-		if (buff[0] != 'K' or buff[1] != 'F' or buff[2] != 'F') {
-			cerr << "Absent KFF signature at the end of the file." << endl;
-			cerr << "Please check that the file is not corrupted" << endl;
-			throw "Absent signature at the end";
-		}
+		if (buff[0] != 'K' or buff[1] != 'F' or buff[2] != 'F')
+			throw_format_error(this, this->end_position, "truncated or corrupted file (no KFF signature at the end)");
 
 		// Back to the start
 		this->footer_discovery_ended = false;
@@ -263,38 +295,48 @@ void Kff_file::open(string mode) {
 
 void Kff_file::close(bool write_buffer) {
 	if (this->is_writer) {
-		// Write the index
-		if (this->indexed)
-			this->write_footer();
-		// Write the signature
-		char signature[] = {'K', 'F', 'F'};
-		this->write((uint8_t *)signature, 3);
-		
-		// Write the end of the file
-		if (write_buffer) {
-			// The file was never opened
-			if (not this->writing_started) {
-				this->writing_started = true;
-				this->fs.open(this->filename, fstream::binary | fstream::out);
-			} else if (this->tmp_closed) {
-				this->reopen();
-			}
-			// Write the buffer
-			this->fs.write((char *)this->file_buffer, this->next_free);
-			if (this->fs.fail()) {
-				cerr << "Filesystem problem during buffer disk saving" << endl;
-				exit(1);
-			}
-			this->file_size += this->next_free;
-			this->next_free = 0;
-		} else {
-			this->delete_on_destruction = true;
-		}
+		try {
+			// Write the index
+			if (this->indexed)
+				this->write_footer();
+			// Write the signature
+			char signature[] = {'K', 'F', 'F'};
+			this->write((uint8_t *)signature, 3);
 
-		// cout << "delete_on_destruction " << delete_on_destruction << endl;
-		// cout << this->filename << endl;
-		if (this->fs.is_open())
-			this->fs.close();
+			// Write the end of the file
+			if (write_buffer) {
+				// The file was never opened
+				if (not this->writing_started) {
+					this->create_file();
+				} else if (this->tmp_closed) {
+					this->reopen();
+				}
+				// Write the buffer
+				errno = 0;
+				this->fs.write((char *)this->file_buffer, this->next_free);
+				if (this->fs.fail())
+					throw_io_error(this, "cannot write the file");
+				this->file_size += this->next_free;
+				this->next_free = 0;
+			} else {
+				this->delete_on_destruction = true;
+			}
+
+			if (this->fs.is_open()) {
+				errno = 0;
+				this->fs.close();
+				if (this->fs.fail() and write_buffer)
+					throw_io_error(this, "cannot close the file");
+			}
+		} catch (...) {
+			// The file cannot be finished: the object is closed anyway, a new call to close()
+			// must not write the footer a second time.
+			if (this->fs.is_open())
+				this->fs.close();
+			this->tmp_closed = false;
+			this->is_writer = false;
+			throw;
+		}
 	}
 	else if (this->is_reader) {
 		// Release the read cache (the object can stay alive a long time, e.g. in merge)
@@ -310,7 +352,13 @@ void Kff_file::close(bool write_buffer) {
 
 
 Kff_file::~Kff_file() {
-	this->close();
+	// A destructor cannot throw: the error of the closing is reported on stderr, as the last
+	// way to report it. Calling close() before the destruction gives the error as an exception.
+	try {
+		this->close();
+	} catch (const std::exception & e) {
+		cerr << "kff-cpp-api: error when the destructor closes the file: " << e.what() << endl;
+	}
 
 	delete[] this->file_buffer;
 	if (this->delete_on_destruction and this->file_size > 0) {
@@ -448,10 +496,8 @@ void Kff_file::read_index(long position) {
 static const unsigned long READ_CACHE_CAPACITY = 1 << 16; // 64 KB
 
 void Kff_file::read(uint8_t * bytes, unsigned long size) {
-	if (not this->is_reader) {
-		cerr << "Cannot read a file in writing mode." << endl;
-		exit(1);
-	}
+	if (not this->is_reader)
+		throw_usage_error(this, this->is_writer ? "cannot read a file opened for writing" : "cannot read a closed file");
 
 	// Fast path: all the bytes are in the read cache
 	if (this->current_position >= this->read_cache_start and
@@ -491,10 +537,9 @@ void Kff_file::read_uncached(uint8_t * bytes, unsigned long size) {
 	// Part of the bytes in the memory buffer (file not entirely written on disk)
 	if (this->current_position >= this->file_size) {
 		uint64_t buffer_position = this->current_position - this->file_size;
-		if (buffer_position + size > this->next_free) {
-			string error = string("Read out of the file, Byte ") + to_string(this->file_size + this->next_free);
-			throw out_of_range(error);
-		}
+		if (buffer_position + size > this->next_free)
+			throw_format_error(this, this->current_position, "unexpected end of the file (file of "
+				+ to_string(this->file_size + this->next_free) + " bytes)");
 
 		if (size > 0)
 			memcpy(bytes, this->file_buffer + buffer_position, size);
@@ -503,15 +548,19 @@ void Kff_file::read_uncached(uint8_t * bytes, unsigned long size) {
 }
 
 void Kff_file::disk_read(uint8_t * bytes, unsigned long size, unsigned long position) {
+	errno = 0;
 	// File not opened
-	if (not this->fs.is_open())
+	if (not this->fs.is_open()) {
 		this->fs.open(this->filename, fstream::binary | fstream::in);
+		if (this->fs.fail())
+			throw_io_error(this, "cannot open the file");
+	}
 
 	this->fs.seekg(position);
 	this->fs.read((char *)bytes, size);
 	if (this->fs.fail()) {
-		cerr << "Impossible to read the file " << this->filename << " on disk." << endl;
-		exit(1);
+		this->fs.clear();
+		throw_io_error(this, "cannot read " + to_string(size) + " bytes at byte " + to_string(position));
 	}
 }
 
@@ -542,14 +591,22 @@ uint8_t Kff_file::peek_byte() {
 	return 0;
 }
 
+/* Error of a writing function called on a file that is not open for writing */
+[[noreturn]] static void throw_not_writable(const Kff_file * file) {
+	throw_usage_error(file, file->is_reader ? "cannot write in a file opened for reading" : "cannot write in a closed file");
+}
+
+void Kff_file::create_file() {
+	errno = 0;
+	this->fs.open(this->filename, fstream::binary | fstream::out);
+	if (this->fs.fail())
+		throw_io_error(this, "cannot create the file");
+	this->writing_started = true;
+}
+
 void Kff_file::write(const uint8_t * bytes, unsigned long size) {
-	if (not this->is_writer) {
-		if (this->is_reader)
-			cerr << "Cannot write a file in reading mode." << endl;
-		else
-			cerr << "Cannot write a closed file" << endl;
-		exit(1);
-	}
+	if (not this->is_writer)
+		throw_not_writable(this);
 
 	unsigned long buff_space = this->buffer_size - this->next_free;
 
@@ -578,39 +635,30 @@ void Kff_file::write(const uint8_t * bytes, unsigned long size) {
 	else {
 		// Open the file if needed
 		if (not this->writing_started) {
-			this->fs.open(this->filename, fstream::binary | fstream::out);
-			this->writing_started = true;
+			this->create_file();
 		} else if (this->tmp_closed) {
 			this->reopen();
 		}
 
+		errno = 0;
 		this->fs.write((char*)this->file_buffer, this->next_free);
 		this->fs.write((char*)bytes, size);
+		if (this->fs.fail())
+			throw_io_error(this, "cannot write the file");
 		this->file_size += this->next_free + size;
 		this->next_free = 0;
-
-		if (this->fs.fail()) {
-			cerr << "File system error while writing " << this->filename << endl;
-			exit(1);
-		}
 	}
 
 	this->current_position += size;
 }
 
 void Kff_file::write_at(const uint8_t * bytes, unsigned long size, unsigned long position) {
-	if (not this->is_writer) {
-		if (this->is_reader)
-			cerr << "Cannot write a file in reading mode." << endl;
-		else
-			cerr << "Cannot write a closed file" << endl;
-		exit(1);
-	}
+	if (not this->is_writer)
+		throw_not_writable(this);
 
-	if (position > this->file_size + this->next_free) {
-		cerr << "Cannot write after the last byte of the file." << endl;
-		exit(1);
-	}
+	if (position > this->file_size + this->next_free)
+		throw_usage_error(this, "cannot write at byte " + to_string(position) + ", after the end of the file ("
+			+ to_string(this->file_size + this->next_free) + " bytes)");
 
 	// Write the file on disk
 	if (position < this->file_size) {
@@ -619,12 +667,11 @@ void Kff_file::write_at(const uint8_t * bytes, unsigned long size, unsigned long
 			if (this->tmp_closed) {
 				this->reopen();
 			}
+			errno = 0;
 			this->fs.seekp(position);
 			this->fs.write((char*)bytes, size);
-			if (this->fs.fail()) {
-				cerr << "File system error while writing " << this->filename << " at position " << position << endl;
-				exit(1);
-			}
+			if (this->fs.fail())
+				throw_io_error(this, "cannot write at byte " + to_string(position));
 			this->fs.seekp(this->file_size);
 		}
 		// On both file and buffer
@@ -711,16 +758,24 @@ unsigned long Kff_file::tellp() {
 }
 
 
+/* Error of a jump out of the file. In reading mode, the positions come from the content of the file:
+ * the file is invalid. In writing mode, the caller asked for the position. */
+[[noreturn]] static void throw_out_of_file(const Kff_file * file, const string & where) {
+	const string what = "jump " + where + " the file (" + to_string(file->file_size + file->next_free) + " bytes)";
+	if (file->is_reader)
+		throw_format_error(file, file->current_position, what);
+	throw_usage_error(file, what);
+}
+
 void Kff_file::jump(long size) {
-	// cout << "Jump " << this->current_position << " " << size << " / " << this->file_size << " " << this->next_free << endl;
+	if (size < 0 and static_cast<unsigned long>(-(size + 1)) >= this->current_position)
+		throw_out_of_file(this, "before the beginning of");
 	this->jump_to(this->current_position + size);
 }
 
 void Kff_file::jump_to(unsigned long position, bool from_end) {
-	if (this->file_size + this->next_free < position) {
-		cerr << "Jump out of the file." << endl;
-		exit(1);
-	}
+	if (this->file_size + this->next_free < position)
+		throw_out_of_file(this, from_end ? "before the beginning of" : "after the end of");
 
 	// Determine absolute position
 	if (from_end) {
@@ -759,7 +814,10 @@ void Kff_file::reopen() {
 		auto streammode = fstream::binary | fstream::out | fstream::in | fstream::ate;
 
 		// Open the file
+		errno = 0;
 		this->fs.open(this->filename, streammode);
+		if (this->fs.fail())
+			throw_io_error(this, "cannot open the file again");
 		this->tmp_closed = false;
 	}
 }
@@ -793,7 +851,7 @@ void Kff_file::write_encoding(uint8_t a, uint8_t c, uint8_t g, uint8_t t) {
 
 	// Verification of the differences (explicit check: must not depend on NDEBUG).
 	if (a == c or a == g or a == t or c == g or c == t or g == t)
-		throw std::invalid_argument("Wrong encoding. The 4 2-bits values must be different.");
+		throw_usage_error(this, "invalid encoding: the 2-bit values of A, C, G and T must be different");
 
 	// set values
 	this->encoding[0] = a;
@@ -831,16 +889,15 @@ void Kff_file::read_encoding() {
 	this->encoding[3] = t = code & 0b11;
 
 	// Verification of the encoding
-	if (a == c or a == g or a == t or c == g or c == t or g == t) {
-		throw "Wrong encoding. The 4 2-bits values must be different.";
-	}
+	if (a == c or a == g or a == t or c == g or c == t or g == t)
+		throw_format_error(this, 5, "invalid encoding: two nucleotides have the same 2-bit value");
 }
 
 void Kff_file::write_metadata(uint32_t size, const uint8_t * data) {
-	if (this->header_over) {
-		cerr << "The metadata have to be written prior to other content." << endl;
-		exit(1);
-	}
+	if (not this->is_writer)
+		throw_not_writable(this);
+	if (this->header_over)
+		throw_usage_error(this, "the metadata must be written before the first section, and only once");
 
 	uint8_t buff[4];
 	store_big_endian(buff, 4, size);
@@ -863,9 +920,8 @@ bool Kff_file::jump_next_section() {
 	if (this->current_position == this->file_size + this->next_free)
 		return false;
 	if (section_type == 'r' or section_type == 'm') {
-		Block_section_reader * section = Block_section_reader::construct_section(this);
+		std::unique_ptr<Block_section_reader> section(Block_section_reader::construct_section(this));
 		section->jump_section();
-		delete section;
 		return true;
 	}
 	return false;
@@ -911,8 +967,7 @@ Section * SectionBuilder::build(Kff_file * file) {
 		case 'm':
 			return new Section_Minimizer(file);
 		default:
-			cerr << "Unknown section " << type << "(" << (uint)type << ")" << endl;
-			throw std::runtime_error("Unknown section type " + std::string(1, type));
+			throw_format_error(file, file->tellp(), "unknown section type " + type_name(type));
 	}
 }
 
@@ -946,7 +1001,7 @@ void Section_GV::read_section() {
 	char type = '\0';
 	this->file->read((uint8_t *)&type, 1);
 	if (type != 'v')
-		throw "The section do not start with the 'v' char, you can't open a Global Variable section.";
+		throw_format_error(this->file, this->beginning, "expected a 'v' section, found a section " + type_name(type));
 
 	uint8_t buff[8];
 	this->file->read(buff, 8);
@@ -958,7 +1013,7 @@ void Section_GV::read_section() {
 
 void Section_GV::read_var() {
 	if (file->tellp() >= file->end_position)
-		throw "eof reached before the end of the variable section";
+		throw_format_error(this->file, this->beginning, "end of the file inside the 'v' section");
 
 	// Name reading
 	stringstream ss;
@@ -1025,7 +1080,7 @@ Section_Index::Section_Index(Kff_file * file) : Section(file) {
 	if (this->file->is_reader) {
 		this->file->read((uint8_t *)&type, 1);
 		if (type != 'i')
-			throw "The section do not start with the 'i' char, you can not open an Index section.";
+			throw_format_error(this->file, this->beginning, "expected an 'i' section, found a section " + type_name(type));
 
 		uint64_t nb_vars;
 		this->file->read(buff, 8);
@@ -1049,7 +1104,7 @@ Section_Index::Section_Index(Kff_file * file) : Section(file) {
 		}
 
 		if (nb_vars != this->index.size())
-			throw "index collision in i section";
+			throw_format_error(this->file, this->beginning, "the 'i' section lists the same position twice");
 
 		this->file->read(buff, 8);
 		load_big_endian(buff, 8, this->next_index);
@@ -1115,11 +1170,17 @@ Block_section_reader * Block_section_reader::construct_section(Kff_file * file) 
 }
 
 
-/* Value of the variable name of the file. The message is thrown when the variable is not declared. */
-static uint64_t section_variable(const Kff_file * file, const char * name, const char * missing) {
+/* Value of the variable name, needed by the section of type section_type that starts at the current
+ * position of the file. A missing variable is an invalid file in reading mode, and a variable
+ * that the caller forgot to declare in writing mode. */
+static uint64_t section_variable(const Kff_file * file, char section_type, const char * name) {
 	const auto it = file->global_vars.find(name);
-	if (it == file->global_vars.end())
-		throw missing;
+	if (it == file->global_vars.end()) {
+		const string section = string("'") + section_type + "' section";
+		if (file->is_reader)
+			throw_format_error(file, file->current_position, section + " without the variable " + name);
+		throw_usage_error(file, string("declare the variable ") + name + " in a 'v' section before opening a " + section);
+	}
 	return it->second;
 }
 
@@ -1127,9 +1188,9 @@ static uint64_t section_variable(const Kff_file * file, const char * name, const
 // ----- Raw sequence section -----
 
 Section_Raw::Section_Raw(Kff_file * file) : Section(file){
-	uint64_t k = section_variable(file, "k", "Impossible to read the raw section due to missing k variable");
-	uint64_t max = section_variable(file, "max", "Impossible to read the raw section due to missing max variable");
-	uint64_t data_size = section_variable(file, "data_size", "Impossible to read the raw section due to missing data_size variable");
+	uint64_t k = section_variable(file, 'r', "k");
+	uint64_t max = section_variable(file, 'r', "max");
+	uint64_t data_size = section_variable(file, 'r', "data_size");
 
 	this->nb_blocks = 0;
 
@@ -1158,7 +1219,7 @@ uint32_t Section_Raw::read_section_header() {
 	char type;
 	this->file->read((uint8_t *)&type, 1);
 	if (type != 'r')
-		throw "The section do not start with the 'r' char, you can't open a Raw sequence section.";
+		throw_format_error(this->file, this->beginning, "expected an 'r' section, found a section " + type_name(type));
 
 	uint8_t buff[8];
 	this->file->read(buff, 8);
@@ -1339,10 +1400,10 @@ void Section_Raw::close() {
 // ----- Minimizer sequence section -----
 
 Section_Minimizer::Section_Minimizer(Kff_file * file) : Section(file) {
-	uint64_t k = section_variable(file, "k", "Impossible to read the minimizer section due to missing k variable");
-	uint64_t m = section_variable(file, "m", "Impossible to read the minimizer section due to missing m variable");
-	uint64_t max = section_variable(file, "max", "Impossible to read the minimizer section due to missing max variable");
-	uint64_t data_size = section_variable(file, "data_size", "Impossible to read the minimizer section due to missing data_size variable");
+	uint64_t k = section_variable(file, 'm', "k");
+	uint64_t m = section_variable(file, 'm', "m");
+	uint64_t max = section_variable(file, 'm', "max");
+	uint64_t data_size = section_variable(file, 'm', "data_size");
 
 	this->nb_blocks = 0;
 	this->remaining_blocks = 0;
@@ -1415,7 +1476,7 @@ uint32_t Section_Minimizer::read_section_header() {
 	char type;
 	this->file->read((uint8_t *)&type, 1);
 	if (type != 'm')
-		throw "The section do not start with the 'm' char, you can't open a Minimizer sequence section.";
+		throw_format_error(this->file, this->beginning, "expected an 'm' section, found a section " + type_name(type));
 
 	// Read the minimizer
 	this->file->read(this->minimizer, this->nb_bytes_mini);
@@ -1782,7 +1843,19 @@ Kff_reader::Kff_reader(std::string filename) {
 	this->max = 0;
 	this->data_size = 0;
 
-	this->has_next();
+	try {
+		this->has_next();
+	} catch (...) {
+		// The destructor is not called when the constructor throws
+		delete[] this->current_kmer;
+		delete[] this->current_seq_data;
+		delete this->current_section;
+		for (uint i=1 ; i<4 ; i++)
+			delete[] this->current_shifts[i];
+		delete[] this->current_shifts;
+		delete this->file;
+		throw;
+	}
 }
 
 Kff_reader::~Kff_reader() {
@@ -1865,6 +1938,8 @@ void Kff_reader::read_until_first_section_block() {
 			file->jump(9 * nb_entries + 8);
 		} else {
 			current_section = Block_section_reader::construct_section(file);
+			if (current_section == NULL)
+				throw_format_error(file, file->tellp(), "unknown section type " + type_name(section_type));
 			remaining_blocks = current_section->nb_blocks;
 			// Sections without block are skipped
 			if (remaining_blocks == 0) {
@@ -1958,13 +2033,15 @@ bool Kff_reader::next_kmer(uint8_t* & kmer, uint8_t* & data) {
 
 
 uint64_t Kff_reader::get_var(string name) {
-	if (file->global_vars.find(name) != file->global_vars.end())
-		return file->global_vars[name];
+	const auto it = file->global_vars.find(name);
+	if (it == file->global_vars.end())
+		throw_usage_error(file, "the variable " + name + " is not defined (see has_var())");
+	return it->second;
+}
 
-	cerr << "Variable " << name << " is absent from the file." << endl;
-	exit(2);
 
-	return 0;
+bool Kff_reader::has_var(const string & name) const {
+	return file->global_vars.find(name) != file->global_vars.end();
 }
 
 

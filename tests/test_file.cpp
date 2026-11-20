@@ -153,5 +153,5 @@ TEST_CASE("file: positions, jumps and reading past the end") {
 	file.jump(-10);
 	CHECK_EQ(file.tellp(), (unsigned long)(bytes.size() - 10));
 	uint8_t buffer[16];
-	CHECK_THROWS_AS(file.read(buffer, 16), std::out_of_range);
+	CHECK_THROWS_AS(file.read(buffer, 16), kff::FormatError);
 }

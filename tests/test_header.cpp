@@ -86,12 +86,12 @@ TEST_CASE("header: write_encoding(uint8_t*) and only the 2 lower bits are used")
 TEST_CASE("header: an invalid encoding is rejected when written") {
 	TempDir dir;
 	Kff_file file(dir.file("bad.kff"), "w");
-	CHECK_THROWS_AS(file.write_encoding(0, 0, 1, 2), std::invalid_argument);
-	CHECK_THROWS_AS(file.write_encoding(0, 1, 0, 2), std::invalid_argument);
-	CHECK_THROWS_AS(file.write_encoding(0, 1, 2, 0), std::invalid_argument);
-	CHECK_THROWS_AS(file.write_encoding(0, 1, 1, 2), std::invalid_argument);
-	CHECK_THROWS_AS(file.write_encoding(0, 1, 2, 1), std::invalid_argument);
-	CHECK_THROWS_AS(file.write_encoding(0, 1, 2, 2), std::invalid_argument);
+	CHECK_THROWS_AS(file.write_encoding(0, 0, 1, 2), kff::UsageError);
+	CHECK_THROWS_AS(file.write_encoding(0, 1, 0, 2), kff::UsageError);
+	CHECK_THROWS_AS(file.write_encoding(0, 1, 2, 0), kff::UsageError);
+	CHECK_THROWS_AS(file.write_encoding(0, 1, 1, 2), kff::UsageError);
+	CHECK_THROWS_AS(file.write_encoding(0, 1, 2, 1), kff::UsageError);
+	CHECK_THROWS_AS(file.write_encoding(0, 1, 2, 2), kff::UsageError);
 	file.write_encoding(3, 2, 1, 0);
 	file.close();
 }
@@ -111,7 +111,7 @@ TEST_CASE("header: an invalid encoding is rejected when read") {
 	Bytes bytes = valid_file_bytes(dir);
 	bytes[5] = 0b00011100;  // A=0 C=1 G=3 T=0
 	write_file(dir.file("bad.kff"), bytes);
-	CHECK_THROWS_AS(Kff_file(dir.file("bad.kff"), "r"), const char *);
+	CHECK_THROWS_AS(Kff_file(dir.file("bad.kff"), "r"), kff::FormatError);
 }
 
 TEST_CASE("header: missing signatures are detected") {
@@ -121,12 +121,12 @@ TEST_CASE("header: missing signatures are detected") {
 	Bytes start = bytes;
 	start[1] = 'X';
 	write_file(dir.file("start.kff"), start);
-	CHECK_THROWS_AS(Kff_file(dir.file("start.kff"), "r"), const char *);
+	CHECK_THROWS_AS(Kff_file(dir.file("start.kff"), "r"), kff::FormatError);
 
 	Bytes end = bytes;
 	end[end.size() - 1] = 'X';
 	write_file(dir.file("end.kff"), end);
-	CHECK_THROWS_AS(Kff_file(dir.file("end.kff"), "r"), const char *);
+	CHECK_THROWS_AS(Kff_file(dir.file("end.kff"), "r"), kff::FormatError);
 }
 
 TEST_CASE("header: the files are written in the version 1.0 of the format") {
@@ -154,17 +154,17 @@ TEST_CASE("header: files from a newer format version are rejected") {
 	Bytes major = bytes;
 	major[3] = KFF_FORMAT_VERSION_MAJOR + 1;
 	write_file(dir.file("major.kff"), major);
-	CHECK_THROWS_AS(Kff_file(dir.file("major.kff"), "r"), const char *);
+	CHECK_THROWS_AS(Kff_file(dir.file("major.kff"), "r"), kff::FormatError);
 
 	Bytes minor = bytes;
 	minor[4] = KFF_FORMAT_VERSION_MINOR + 1;
 	write_file(dir.file("minor.kff"), minor);
-	CHECK_THROWS_AS(Kff_file(dir.file("minor.kff"), "r"), const char *);
+	CHECK_THROWS_AS(Kff_file(dir.file("minor.kff"), "r"), kff::FormatError);
 }
 
 TEST_CASE("header: a missing file cannot be opened") {
 	TempDir dir;
-	CHECK_THROWS_AS(Kff_file(dir.file("absent.kff"), "r"), std::runtime_error);
+	CHECK_THROWS_AS(Kff_file(dir.file("absent.kff"), "r"), kff::IoError);
 }
 
 TEST_CASE("header: metadata is skipped when not read") {
