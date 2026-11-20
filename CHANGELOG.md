@@ -47,8 +47,8 @@ code that handled the errors must be updated (see "Changed").
 - A file without index closed without section lacked the size of its metadata: the library could
   not read it back.
 - A malformed file could make the library read or write out of the buffers (block of more than max
-  kmers, minimizer out of its sequence) or loop forever (chain of index sections that loops); the
-  values read are checked and raise `kff::FormatError`.
+  kmers, minimizer out of its sequence), allocate a minimizer larger than the file, or loop forever
+  (chain of index sections that loops); the values read are checked and raise `kff::FormatError`.
 - Minimizers of more than 255 nucleotides were read and written with a wrong size.
 - Closing a section twice, or using it after its close, dereferenced a null pointer.
 - The copy of the sections counted the blocks on 32 bits.

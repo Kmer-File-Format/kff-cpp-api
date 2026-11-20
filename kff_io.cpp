@@ -1598,29 +1598,44 @@ Section_Minimizer::Section_Minimizer(Kff_file * file) : Section(file) {
 	uint64_t nb_bits = bits_for_values_below(max);
 	this->nb_kmers_bytes = static_cast<uint8_t>(bytes_from_bit_array(nb_bits, 1));
 	this->nb_bytes_mini = bytes_from_bit_array(2, m);
-	this->minimizer = new uint8_t[nb_bytes_mini];
-	memset(this->minimizer, 0, nb_bytes_mini);
 	uint64_t mini_pos_bits = bits_for_values_below(k + max - 1);
 	this->mini_pos_bytes = static_cast<uint8_t>(bytes_from_bit_array(mini_pos_bits, 1));
-
+	// Reading mode: the header of the section (type, minimizer, number of blocks) is in the file.
+	// Checked before the allocation of the minimizer, whose size comes from the file.
 	if (file->is_reader) {
-		this->read_section_header();
+		const uint64_t remaining = file->current_position < file->end_position ? file->end_position - file->current_position : 0;
+		// 'm', the minimizer and the number of blocks (8 bytes)
+		if (remaining < 1 + 8 or this->nb_bytes_mini > remaining - (1 + 8))
+			throw_format_error(file, file->current_position, "'m' section with a minimizer of " + to_string(m)
+				+ " nucleotides, longer than the file");
 	}
+	this->minimizer = new uint8_t[nb_bytes_mini];
+	memset(this->minimizer, 0, nb_bytes_mini);
 
-	if (file->is_writer) {
-		if (file->indexed)
-			file->register_position('m');
-
-		// Type, minimizer (written by write_minimizer()) and number of blocks (written by close())
-		uint8_t header[1 + 255 + 8] = {'m'};
-		if (this->nb_bytes_mini <= 255) {
-			this->file->write(header, 1 + this->nb_bytes_mini + 8);
-		} else {
-			this->file->write(header, 1);
-			const std::vector<uint8_t> zeros(this->nb_bytes_mini + 8, 0);
-			this->file->write(zeros.data(), zeros.size());
+	try {
+		if (file->is_reader) {
+			this->read_section_header();
 		}
-		file->section_open = true;
+
+		if (file->is_writer) {
+			if (file->indexed)
+				file->register_position('m');
+
+			// Type, minimizer (written by write_minimizer()) and number of blocks (written by close())
+			uint8_t header[1 + 255 + 8] = {'m'};
+			if (this->nb_bytes_mini <= 255) {
+				this->file->write(header, 1 + this->nb_bytes_mini + 8);
+			} else {
+				this->file->write(header, 1);
+				const std::vector<uint8_t> zeros(this->nb_bytes_mini + 8, 0);
+				this->file->write(zeros.data(), zeros.size());
+			}
+			file->section_open = true;
+		}
+	} catch (...) {
+		// The destructor is not called when the constructor throws
+		delete[] this->minimizer;
+		throw;
 	}
 }
 

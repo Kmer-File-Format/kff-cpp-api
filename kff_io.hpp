@@ -642,8 +642,8 @@ public:
 	/** Size of the minimizer, in nucleotides. */
 	uint64_t m;
 	/**
-	 * @throws kff::FormatError (reading mode) invalid section, or k, m, max, data_size missing or
-	 * invalid (k = 0, max = 0, m > k, values above 2^60).
+	 * @throws kff::FormatError (reading mode) invalid section, k, m, max, data_size missing or
+	 * invalid (k = 0, max = 0, m > k, values above 2^60), or minimizer longer than the file.
 	 * @throws kff::UsageError (writing mode) the same variables not declared or invalid, or another
 	 * section is open.
 	 */
