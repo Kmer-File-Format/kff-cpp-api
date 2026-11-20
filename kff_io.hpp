@@ -819,6 +819,7 @@ public:
 	 * @param data Array of at least max * data_size bytes. Set to nullptr at the end.
 	 * @return n, the number of kmers of the block, 0 at the end of the file.
 	 * @throws kff::FormatError invalid file.
+	 * @throws kff::UsageError sequence is nullptr, or data is nullptr while data_size > 0.
 	 */
 	uint64_t next_block(uint8_t* & sequence, uint8_t* & data);
 	/**

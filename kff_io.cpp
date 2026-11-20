@@ -2171,6 +2171,9 @@ uint64_t Kff_reader::next_block(uint8_t* & sequence, uint8_t* & data) {
 		data = nullptr;
 		return 0;
 	}
+	// The arrays are given by the caller (unlike next_kmer())
+	if (sequence == nullptr or (data == nullptr and this->data_size > 0))
+		throw_usage_error(this->file, "next_block() needs arrays allocated by the caller for the sequence and the data of the block");
 
 	// Rest of a block whose first kmers were returned by next_kmer()
 	if (this->remaining_kmers > 0) {
