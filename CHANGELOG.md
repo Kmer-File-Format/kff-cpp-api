@@ -17,6 +17,8 @@ code that handled the errors must be updated (see "Changed").
   section). The messages start with the name of the file.
 - `Kff_reader::get_var()` throws `kff::UsageError` for an undefined variable (it stopped the
   program); `Kff_reader::has_var()` tests a variable.
+- `Kff_reader::next_block()` throws `kff::UsageError` when it is given null arrays (it wrote at
+  address 0, as the former example of the README did).
 - A section left open in writing mode is an error: opening another section or closing the file
   raises `kff::UsageError`, and a file destroyed with an open section is discarded (it was
   finished as if it was valid, with a section of 0 blocks).

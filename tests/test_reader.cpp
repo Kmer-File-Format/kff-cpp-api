@@ -262,3 +262,29 @@ TEST_CASE("reader: a reader moved during the enumeration continues where it was"
 	// The readers moved from only need to be destroyed
 	CHECK(first.file == nullptr);
 }
+
+TEST_CASE("reader: next_block needs the arrays of the caller") {
+	TempDir dir;
+	const uint8_t encoding[4] = {2, 0, 3, 1};
+	std::string name = dir.file("arrays.kff");
+	write_mixed_file(name, encoding);
+	Kff_reader reader(name);
+	CHECK(reader.data_size > 0);
+	uint8_t * sequence = nullptr;
+	uint8_t * data = nullptr;
+	CHECK_THROWS_AS(reader.next_block(sequence, data), kff::UsageError);
+	Bytes seq_buffer(100);
+	sequence = seq_buffer.data();
+	CHECK_THROWS_AS(reader.next_block(sequence, data), kff::UsageError);
+	// Nothing was read: the first block is still the next one
+	Bytes data_buffer(100);
+	data = data_buffer.data();
+	CHECK(reader.next_block(sequence, data) > 0);
+	// Without data, data can be nullptr: the second section has data_size = 0
+	while (reader.has_next() and reader.data_size > 0)
+		reader.next_block(sequence, data);
+	CHECK(reader.has_next());
+	CHECK_EQ(reader.data_size, (uint64_t)0);
+	uint8_t * no_data = nullptr;
+	CHECK(reader.next_block(sequence, no_data) > 0);
+}
