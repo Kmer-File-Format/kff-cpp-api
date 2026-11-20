@@ -1829,115 +1829,72 @@ void Section_Minimizer::close() {
 
 // -------- Start of the high level API -----------
 
-Kff_reader::Kff_reader(std::string filename) {
-	// Open the file
+Kff_reader::Kff_reader(std::string filename)
+	: current_seq_nucleotides(0), current_seq_bytes(0), current_seq_kmers(0), remaining_kmers(0),
+	  remaining_blocks(0), k(0), data_size(0), max(0), file(nullptr) {
 	this->file = new Kff_file(filename, "r");
-
-	this->current_seq_data = new uint8_t[1];
-	this->current_seq_data[0] = 0;
-
-	// Create fake small datastrucutes waiting for the right values.
-	this->current_shifts = new uint8_t*[4];
-	this->current_shifts[0] = this->current_seq_data;
-	for (uint8_t i=1 ; i<4 ; i++) {
-		this->current_shifts[i] = new uint8_t[1];
-		this->current_shifts[i][0] = 0;
-	}
-
-	this->current_section = NULL;
-	this->current_kmer = new uint8_t[1];
-	this->remaining_kmers = 0;
-
-	this->k = 0;
-	this->max = 0;
-	this->data_size = 0;
-
 	try {
+		// Reads the variables of the first section with blocks
 		this->has_next();
 	} catch (...) {
 		// The destructor is not called when the constructor throws
-		delete[] this->current_kmer;
-		delete[] this->current_seq_data;
-		delete this->current_section;
-		for (uint i=1 ; i<4 ; i++)
-			delete[] this->current_shifts[i];
-		delete[] this->current_shifts;
+		this->current_section.reset();
 		delete this->file;
 		throw;
 	}
 }
 
 Kff_reader::~Kff_reader() {
-	delete[] this->current_kmer;
-	delete[] this->current_seq_data;
-	if (this->current_section != NULL)
-		delete this->current_section;
-
-	for (uint i=1 ; i<4 ; i++)
-		delete[] this->current_shifts[i];
-	delete[] this->current_shifts;
-
+	// The section refers to the file: it is destroyed first
+	this->current_section.reset();
 	delete this->file;
 }
 
+Kff_reader::Kff_reader(Kff_reader && other) noexcept
+	: current_seq_nucleotides(0), current_seq_bytes(0), current_seq_kmers(0), remaining_kmers(0),
+	  remaining_blocks(0), k(0), data_size(0), max(0), file(nullptr) {
+	this->swap(other);
+}
+
+Kff_reader & Kff_reader::operator=(Kff_reader && other) noexcept {
+	if (this != &other) {
+		// The file of this reader is closed at the end of the function, with released
+		Kff_reader released(std::move(other));
+		this->swap(released);
+	}
+	return *this;
+}
+
+void Kff_reader::swap(Kff_reader & other) noexcept {
+	using std::swap;
+	swap(this->kmer_buffer, other.kmer_buffer);
+	swap(this->block_buffer, other.block_buffer);
+	for (size_t i=0 ; i<3 ; i++)
+		swap(this->shift_buffers[i], other.shift_buffers[i]);
+	swap(this->current_seq_nucleotides, other.current_seq_nucleotides);
+	swap(this->current_seq_bytes, other.current_seq_bytes);
+	swap(this->current_seq_kmers, other.current_seq_kmers);
+	swap(this->remaining_kmers, other.remaining_kmers);
+	swap(this->current_section, other.current_section);
+	swap(this->remaining_blocks, other.remaining_blocks);
+	swap(this->k, other.k);
+	swap(this->data_size, other.data_size);
+	swap(this->max, other.max);
+	swap(this->file, other.file);
+}
+
 void Kff_reader::read_until_first_section_block() {
-	while (current_section == NULL or remaining_blocks == 0) {
+	while (not this->current_section) {
 		// Jump over the metadata before the first section (the end can be just after them)
 		this->file->complete_header();
 		if (this->file->tellp() >= this->file->end_position) {
 			break;
 		}
 
-		// char section_type = this->file->read_section_type();
 		char section_type = file->read_section_type();
-		// --- Update data structure sizes ---
-		if (section_type == 'v')
-		{
-			// Read the global variable block
+		// Variables of the next sections (file->global_vars)
+		if (section_type == 'v') {
 			Section_GV gvs(file);
-			// Update sequence size if k or max change
-			if (gvs.vars.find("k") != gvs.vars.end()
-				or gvs.vars.find("max") != gvs.vars.end())
-			{
-				// Compute the max size of a sequence
-				this->k = this->file->global_vars["k"];
-				this->max = this->file->global_vars["max"];
-				uint64_t seq_max_size = bytes_from_bit_array(2, max + k - 1);
-				uint64_t data_max_size = data_size * max;
-				// sequence + data buffer
-				delete[] this->current_seq_data;
-				this->current_seq_data = new uint8_t[seq_max_size + data_max_size];
-				
-				// Shifts
-				this->current_shifts[0] = this->current_seq_data;
-				for (uint8_t i=1 ; i<4 ; i++)
-				{
-					delete[] this->current_shifts[i];
-					this->current_shifts[i] = new uint8_t[seq_max_size];
-					memset(this->current_shifts[i], 0, seq_max_size);
-				}
-
-				// Current kmer
-				delete[] this->current_kmer;
-				this->current_kmer = new uint8_t[k/4 + 1];
-				memset(this->current_kmer, 0, (k/4+1));
-			}
-
-			// Update the data array size
-			if (gvs.vars.find("data_size") != gvs.vars.end()
-				or gvs.vars.find("max") != gvs.vars.end())
-			{
-				// Update global variables
-				this->max = this->file->global_vars["max"];
-				this->data_size = this->file->global_vars["data_size"];
-				// Update buffer size
-				uint64_t seq_max_size = bytes_from_bit_array(2, max + k - 1);
-				uint64_t data_max_size = this->data_size * max;
-				delete[] this->current_seq_data;
-				this->current_seq_data = new uint8_t[seq_max_size + data_max_size];
-				this->current_shifts[0] = this->current_seq_data;
-				memset(this->current_seq_data, 0, seq_max_size + data_max_size);
-			}
 		}
 		// Index sections are not needed to enumerate the kmers: jump over them
 		// without loading their content.
@@ -1948,33 +1905,58 @@ void Kff_reader::read_until_first_section_block() {
 			load_big_endian(buff + 1, 8, nb_entries);
 			file->jump(9 * nb_entries + 8);
 		} else {
-			current_section = Block_section_reader::construct_section(file);
-			if (current_section == NULL)
+			this->current_section.reset(Block_section_reader::construct_section(file));
+			if (not this->current_section)
 				throw_format_error(file, file->tellp(), "unknown section type " + type_name(section_type));
-			remaining_blocks = current_section->nb_blocks;
+			this->remaining_blocks = this->current_section->nb_blocks;
 			// Sections without block are skipped
-			if (remaining_blocks == 0) {
-				delete current_section;
-				current_section = NULL;
-			}
+			if (this->remaining_blocks == 0)
+				this->current_section.reset();
+			else
+				this->update_variables();
 		}
 	}
+}
+
+/* Variables of the section that starts: the buffers are sized for its largest block */
+void Kff_reader::update_variables() {
+	const Block_section_reader & section = *this->current_section;
+	if (section.k == this->k and section.max == this->max and section.data_size == this->data_size)
+		return;
+
+	this->k = section.k;
+	this->max = section.max;
+	this->data_size = section.data_size;
+	// max kmers: k + max - 1 nucleotides
+	const uint64_t seq_max_bytes = bytes_from_bit_array(2, this->max + this->k - 1);
+	this->block_buffer.assign(seq_max_bytes + this->data_size * this->max, 0);
+	for (std::vector<uint8_t> & shifted : this->shift_buffers)
+		shifted.assign(seq_max_bytes, 0);
+	this->kmer_buffer.assign(this->k / 4 + 1, 0);
 }
 
 
 void Kff_reader::read_next_block() {
 	// Read from the file
-	current_seq_kmers = remaining_kmers = current_section->read_compacted_sequence(current_seq_data);
-	current_seq_nucleotides = remaining_kmers + current_section->k - 1;
+	uint8_t * block = this->block_buffer.data();
+	current_seq_kmers = remaining_kmers = current_section->read_compacted_sequence(block);
+	current_seq_nucleotides = remaining_kmers + this->k - 1;
 	current_seq_bytes = bytes_from_bit_array(2, current_seq_nucleotides);
 
-	// Create the 4 possible shifts of the sequence for easy use.
-	for (uint8_t i=1 ; i<min((uint64_t)4, remaining_kmers) ; i++) {
-		// Copy
-		memcpy(current_shifts[i], current_shifts[0], current_seq_bytes);
-		// Shift
-		rightshift8(current_shifts[i], current_seq_bytes, 2 * i);
+	// Copies of the sequence shifted to the right by 1, 2 and 3 nucleotides (only the shifts
+	// needed by the kmers of the block)
+	for (uint64_t shift=1 ; shift<min((uint64_t)4, remaining_kmers) ; shift++) {
+		uint8_t * shifted = this->shift_buffers[shift - 1].data();
+		memcpy(shifted, block, current_seq_bytes);
+		rightshift8(shifted, current_seq_bytes, 2 * shift);
 	}
+}
+
+/* A block is finished: the section is released after its last block */
+void Kff_reader::end_of_block() {
+	this->remaining_blocks -= 1;
+	if (this->remaining_blocks == 0)
+		this->current_section.reset();
 }
 
 bool Kff_reader::has_next() {
@@ -1983,36 +1965,30 @@ bool Kff_reader::has_next() {
 	if (this->remaining_kmers > 0)
 		return true;
 	// Next section that contains blocks
-	if (this->current_section == NULL)
+	if (not this->current_section)
 		this->read_until_first_section_block();
-	return this->current_section != NULL;
+	return (bool)this->current_section;
 }
 
 uint64_t Kff_reader::next_block(uint8_t* & sequence, uint8_t* & data) {
-	// Verify the abylity to find another kmer in the file.
-	if (!this->has_next()){
-		sequence = NULL;
-		data = NULL;
+	// Verify the ability to find another kmer in the file.
+	if (not this->has_next()) {
+		sequence = nullptr;
+		data = nullptr;
 		return 0;
 	}
 
 	uint64_t nb_kmers = current_section->read_compacted_sequence(sequence, data);
-	
-	remaining_kmers = 0;
-	remaining_blocks -= 1;
-	if (remaining_blocks == 0) {
-		delete current_section;
-		current_section = NULL;
-	}
-
+	this->remaining_kmers = 0;
+	this->end_of_block();
 	return nb_kmers;
 }
 
 bool Kff_reader::next_kmer(uint8_t* & kmer, uint8_t* & data) {
-	// Verify the abylity to find another kmer in the file.
-	if (!this->has_next()){
-		kmer = NULL;
-		data = NULL;
+	// Verify the ability to find another kmer in the file.
+	if (not this->has_next()) {
+		kmer = nullptr;
+		data = nullptr;
 		return false;
 	}
 
@@ -2021,28 +1997,24 @@ bool Kff_reader::next_kmer(uint8_t* & kmer, uint8_t* & data) {
 		read_next_block();
 	}
 
-	uint64_t right_shift = (remaining_kmers - 1) % 4;
-	uint64_t prefix_offset = (4 - (current_seq_nucleotides % 4)) % 4;
-	uint64_t kmer_idx = current_seq_kmers - remaining_kmers;
+	// The kmer ends on a byte boundary in the sequence shifted by right_shift nucleotides
+	const uint64_t right_shift = (remaining_kmers - 1) % 4;
+	const uint64_t prefix_offset = (4 - (current_seq_nucleotides % 4)) % 4;
+	const uint64_t kmer_idx = current_seq_kmers - remaining_kmers;
 
-	uint64_t start_nucl = prefix_offset + right_shift + kmer_idx;
-	uint64_t start_byte = start_nucl / 4;
-	uint64_t end_nucl = start_nucl + this->k - 1;
-	uint64_t end_byte = end_nucl / 4;
+	const uint64_t start_nucl = prefix_offset + right_shift + kmer_idx;
+	const uint64_t start_byte = start_nucl / 4;
+	const uint64_t end_nucl = start_nucl + this->k - 1;
+	const uint64_t end_byte = end_nucl / 4;
 
-	memcpy(current_kmer, current_shifts[right_shift]+start_byte, end_byte-start_byte+1);
-	kmer = current_kmer;
-	data = current_seq_data + current_seq_bytes + (current_seq_kmers - remaining_kmers) * this->data_size;
-	
-	// Read the next block if needed.
+	const uint8_t * sequence = right_shift == 0 ? this->block_buffer.data() : this->shift_buffers[right_shift - 1].data();
+	memcpy(this->kmer_buffer.data(), sequence + start_byte, end_byte - start_byte + 1);
+	kmer = this->kmer_buffer.data();
+	data = this->block_buffer.data() + current_seq_bytes + kmer_idx * this->data_size;
+
 	remaining_kmers -= 1;
-	if (remaining_kmers == 0) {
-		remaining_blocks -= 1;
-		if (remaining_blocks == 0) {
-			delete current_section;
-			current_section = NULL;
-		}
-	}
+	if (remaining_kmers == 0)
+		this->end_of_block();
 
 	return true;
 }
