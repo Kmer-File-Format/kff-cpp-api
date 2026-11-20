@@ -1,6 +1,5 @@
 #include <cassert>
 #include <cerrno>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -10,6 +9,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "kff_io.hpp"
@@ -69,6 +69,14 @@ void load_big_endian(const uint8_t * buff, size_t size, T& data) {
 		data <<= 8;
 		data |= buff[b];
 	}
+}
+
+/* Number of bits needed by the values from 0 to max - 1: ceil(log2(max)), 0 for max = 1 */
+static uint64_t bits_for_values_below(uint64_t max) {
+	uint64_t bits = 0;
+	while (bits < 64 and (uint64_t(1) << bits) < max)
+		bits += 1;
+	return bits;
 }
 
 uint64_t bytes_from_bit_array(uint64_t bits_per_elem, uint64_t nb_elem) {
@@ -439,6 +447,8 @@ void Kff_file::footer_discovery() {
 		uint8_t buff[8];
 		this->read(buff, 8);
 		load_big_endian(buff, 8, size);
+		if (size > this->file_size + this->next_free - 3)
+			throw_format_error(this, this->tellp() - 8, "footer_size = " + to_string(size) + " is larger than the file");
 		// Jump to value section start
 		this->jump_to(size+3, true);
 
@@ -481,8 +491,12 @@ void Kff_file::index_discovery() {
 
 void Kff_file::read_index(long position) {
 	long init_pos = this->tellp();
+	// Positions of the index sections already read: an index section cannot be chained twice
+	std::set<long> read_positions;
 
 	while (position != 0) {
+		if (not read_positions.insert(position).second)
+			throw_format_error(this, position, "the chain of the index sections loops back to this section");
 		// Move to the beginning
 		this->jump_to(position);
 		// read the local index content
@@ -1194,12 +1208,62 @@ static uint64_t section_variable(const Kff_file * file, char section_type, const
 }
 
 
+/* Checks the variables of a section of blocks of type 'r' or 'm' (m is only used for 'm'). The
+ * bounds avoid the overflows of the computed sizes. */
+static void check_section_variables(const Kff_file * file, char type, uint64_t k, uint64_t m, uint64_t max, uint64_t data_size) {
+	const uint64_t limit = uint64_t(1) << 60;
+	string problem;
+	if (k == 0)
+		problem = "k = 0";
+	else if (max == 0)
+		problem = "max = 0";
+	else if (k > limit or max > limit)
+		problem = "k or max is larger than 2^60";
+	else if (data_size != 0 and max > limit / data_size)
+		problem = "max * data_size is larger than 2^60";
+	else if (type == 'm' and m > k)
+		problem = "m = " + to_string(m) + " is larger than k = " + to_string(k);
+	if (problem.empty())
+		return;
+
+	const string what = string("invalid variables for a '") + type + "' section: " + problem;
+	if (file->is_reader)
+		throw_format_error(file, file->current_position, what);
+	throw_usage_error(file, what);
+}
+
+
+/* Number of kmers of a block read in the file: from 1 to max */
+[[noreturn]] static void throw_bad_nb_kmers(const Kff_file * file, uint64_t nb_kmers, uint64_t max) {
+	throw_format_error(file, file->current_position, "block of " + to_string(nb_kmers)
+		+ " kmers, the section allows from 1 to max = " + to_string(max) + " kmers per block");
+}
+
+static inline void check_nb_kmers(const Kff_file * file, uint64_t nb_kmers, uint64_t max) {
+	if (nb_kmers == 0 or nb_kmers > max)
+		throw_bad_nb_kmers(file, nb_kmers, max);
+}
+
+/* Position of the minimizer read in the file: the m nucleotides of the minimizer are in the
+ * seq_size nucleotides of the sequence (seq_size >= m: k >= m and at least one kmer). */
+[[noreturn]] static void throw_bad_mini_pos(const Kff_file * file, uint64_t mini_pos, uint64_t seq_size, uint64_t m) {
+	throw_format_error(file, file->current_position, "minimizer at position " + to_string(mini_pos)
+		+ " in a sequence of " + to_string(seq_size) + " nucleotides (m = " + to_string(m) + ")");
+}
+
+static inline void check_mini_pos(const Kff_file * file, uint64_t mini_pos, uint64_t seq_size, uint64_t m) {
+	if (mini_pos > seq_size - m)
+		throw_bad_mini_pos(file, mini_pos, seq_size, m);
+}
+
+
 // ----- Raw sequence section -----
 
 Section_Raw::Section_Raw(Kff_file * file) : Section(file){
 	uint64_t k = section_variable(file, 'r', "k");
 	uint64_t max = section_variable(file, 'r', "max");
 	uint64_t data_size = section_variable(file, 'r', "data_size");
+	check_section_variables(file, 'r', k, 0, max, data_size);
 
 	this->nb_blocks = 0;
 
@@ -1208,7 +1272,7 @@ Section_Raw::Section_Raw(Kff_file * file) : Section(file){
 	this->data_size = data_size;
 
 	// Computes the number of bytes needed to store the number of kmers in each block
-	uint64_t nb_bits = static_cast<uint64_t>(ceil(log2(max)));
+	uint64_t nb_bits = bits_for_values_below(max);
 	this->nb_kmers_bytes = static_cast<uint8_t>(bytes_from_bit_array(nb_bits, 1));
 
 	if (file->is_reader) {
@@ -1275,8 +1339,10 @@ uint64_t Section_Raw::read_compacted_sequence(uint8_t* seq, uint8_t* data) {
 	const uint8_t * block = cached_bytes(this->file, this->nb_kmers_bytes);
 	if (block != nullptr) {
 		uint64_t nb_kmers_in_block = 1;
-		if (nb_kmers_bytes != 0)
+		if (nb_kmers_bytes != 0) {
 			load_big_endian(block, this->nb_kmers_bytes, nb_kmers_in_block);
+			check_nb_kmers(this->file, nb_kmers_in_block, this->max);
+		}
 		const size_t seq_bytes_needed = (nb_kmers_in_block + k - 1 + 3) / 4;
 		const uint64_t data_bytes_used = data_size * nb_kmers_in_block;
 		const uint64_t block_size = this->nb_kmers_bytes + seq_bytes_needed + data_bytes_used;
@@ -1296,6 +1362,7 @@ uint64_t Section_Raw::read_compacted_sequence(uint8_t* seq, uint8_t* data) {
 	if (nb_kmers_bytes != 0) {
 		file->read(buff, this->nb_kmers_bytes);
 		load_big_endian(buff, this->nb_kmers_bytes, nb_kmers_in_block);
+		check_nb_kmers(this->file, nb_kmers_in_block, this->max);
 	}
 	// 2 - Read the sequence
 	size_t seq_size = nb_kmers_in_block + k - 1;
@@ -1316,8 +1383,10 @@ uint64_t Section_Raw::read_compacted_sequence(uint8_t* seq_data) {
 	const uint8_t * block = cached_bytes(this->file, this->nb_kmers_bytes);
 	if (block != nullptr) {
 		uint64_t nb_kmers_in_block = 1;
-		if (nb_kmers_bytes != 0)
+		if (nb_kmers_bytes != 0) {
 			load_big_endian(block, this->nb_kmers_bytes, nb_kmers_in_block);
+			check_nb_kmers(this->file, nb_kmers_in_block, this->max);
+		}
 		const size_t seq_bytes_needed = (nb_kmers_in_block + k - 1 + 3) / 4;
 		const uint64_t data_bytes_used = data_size * nb_kmers_in_block;
 		const uint64_t block_size = this->nb_kmers_bytes + seq_bytes_needed + data_bytes_used;
@@ -1335,6 +1404,7 @@ uint64_t Section_Raw::read_compacted_sequence(uint8_t* seq_data) {
 	if (nb_kmers_bytes != 0) {
 		file->read(buff, this->nb_kmers_bytes);
 		load_big_endian(buff, this->nb_kmers_bytes, nb_kmers_in_block);
+		check_nb_kmers(this->file, nb_kmers_in_block, this->max);
 	}
 	// 2 - Read the sequence
 	size_t seq_size = nb_kmers_in_block + k - 1;
@@ -1376,6 +1446,7 @@ void Section_Raw::jump_sequence() {
 	if (nb_kmers_bytes != 0) {
 		file->read(buff, this->nb_kmers_bytes);
 		load_big_endian(buff, this->nb_kmers_bytes, nb_kmers_in_block);
+		check_nb_kmers(this->file, nb_kmers_in_block, this->max);
 	}
 	// 2 - Determine the sequence size
 	size_t seq_size = nb_kmers_in_block + k - 1;
@@ -1413,6 +1484,7 @@ Section_Minimizer::Section_Minimizer(Kff_file * file) : Section(file) {
 	uint64_t m = section_variable(file, 'm', "m");
 	uint64_t max = section_variable(file, 'm', "max");
 	uint64_t data_size = section_variable(file, 'm', "data_size");
+	check_section_variables(file, 'm', k, m, max, data_size);
 
 	this->nb_blocks = 0;
 	this->remaining_blocks = 0;
@@ -1423,13 +1495,13 @@ Section_Minimizer::Section_Minimizer(Kff_file * file) : Section(file) {
 	this->data_size = data_size;
 
 	// Computes the number of bytes needed to store the number of kmers in each block
-	uint64_t nb_bits = static_cast<uint64_t>(ceil(log2(max)));
+	uint64_t nb_bits = bits_for_values_below(max);
 	this->nb_kmers_bytes = static_cast<uint8_t>(bytes_from_bit_array(nb_bits, 1));
-	this->nb_bytes_mini = static_cast<uint8_t>(bytes_from_bit_array(2, m));
+	this->nb_bytes_mini = bytes_from_bit_array(2, m);
 	this->minimizer = new uint8_t[nb_bytes_mini];
 	memset(this->minimizer, 0, nb_bytes_mini);
-	uint64_t mini_pos_bits = static_cast<uint8_t>(ceil(log2(k+max-1)));
-	this->mini_pos_bytes = bytes_from_bit_array(mini_pos_bits, 1);
+	uint64_t mini_pos_bits = bits_for_values_below(k + max - 1);
+	this->mini_pos_bytes = static_cast<uint8_t>(bytes_from_bit_array(mini_pos_bits, 1));
 
 	if (file->is_reader) {
 		this->read_section_header();
@@ -1441,7 +1513,13 @@ Section_Minimizer::Section_Minimizer(Kff_file * file) : Section(file) {
 
 		// Type, minimizer (written by write_minimizer()) and number of blocks (written by close())
 		uint8_t header[1 + 255 + 8] = {'m'};
-		this->file->write(header, 1 + this->nb_bytes_mini + 8);
+		if (this->nb_bytes_mini <= 255) {
+			this->file->write(header, 1 + this->nb_bytes_mini + 8);
+		} else {
+			this->file->write(header, 1);
+			const std::vector<uint8_t> zeros(this->nb_bytes_mini + 8, 0);
+			this->file->write(zeros.data(), zeros.size());
+		}
 	}
 }
 
@@ -1540,14 +1618,17 @@ uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq, u
 	const uint8_t * block = cached_bytes(this->file, this->nb_kmers_bytes + this->mini_pos_bytes);
 	if (block != nullptr) {
 		uint64_t nb_kmers_in_block = 1;
-		if (nb_kmers_bytes != 0)
+		if (nb_kmers_bytes != 0) {
 			load_big_endian(block, this->nb_kmers_bytes, nb_kmers_in_block);
+			check_nb_kmers(this->file, nb_kmers_in_block, this->max);
+		}
 		const size_t seq_bytes_needed = bytes_from_bit_array(2, nb_kmers_in_block + k - m - 1);
 		const uint64_t data_bytes_needed = bytes_from_bit_array(data_size*8, nb_kmers_in_block);
 		const uint64_t block_size = this->nb_kmers_bytes + this->mini_pos_bytes + seq_bytes_needed + data_bytes_needed;
 		if (cached_bytes(this->file, block_size) != nullptr) {
 			block += this->nb_kmers_bytes;
 			load_big_endian(block, this->mini_pos_bytes, mini_pos);
+			check_mini_pos(this->file, mini_pos, nb_kmers_in_block + this->k - 1, this->m);
 			block += this->mini_pos_bytes;
 			copy_bytes(seq, block, seq_bytes_needed);
 			copy_bytes(data, block + seq_bytes_needed, data_bytes_needed);
@@ -1563,10 +1644,12 @@ uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq, u
 	if (nb_kmers_bytes != 0) {
 		file->read(buff, this->nb_kmers_bytes);
 		load_big_endian(buff, this->nb_kmers_bytes, nb_kmers_in_block);
+		check_nb_kmers(this->file, nb_kmers_in_block, this->max);
 	}
 	// 2 - Read the minimizer position
 	file->read(buff, this->mini_pos_bytes);
 	load_big_endian(buff, this->mini_pos_bytes, mini_pos);
+	check_mini_pos(this->file, mini_pos, nb_kmers_in_block + this->k - 1, this->m);
 	// 3 - Read the sequence
 	size_t seq_size = nb_kmers_in_block + k - m - 1;
 	size_t seq_bytes_needed = bytes_from_bit_array(2, seq_size);
@@ -1585,14 +1668,17 @@ uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq_da
 	const uint8_t * block = cached_bytes(this->file, this->nb_kmers_bytes + this->mini_pos_bytes);
 	if (block != nullptr) {
 		uint64_t nb_kmers_in_block = 1;
-		if (nb_kmers_bytes != 0)
+		if (nb_kmers_bytes != 0) {
 			load_big_endian(block, this->nb_kmers_bytes, nb_kmers_in_block);
+			check_nb_kmers(this->file, nb_kmers_in_block, this->max);
+		}
 		const size_t seq_bytes_needed = bytes_from_bit_array(2, nb_kmers_in_block + k - m - 1);
 		const uint64_t data_bytes_needed = bytes_from_bit_array(data_size*8, nb_kmers_in_block);
 		const uint64_t block_size = this->nb_kmers_bytes + this->mini_pos_bytes + seq_bytes_needed + data_bytes_needed;
 		if (cached_bytes(this->file, block_size) != nullptr) {
 			block += this->nb_kmers_bytes;
 			load_big_endian(block, this->mini_pos_bytes, mini_pos);
+			check_mini_pos(this->file, mini_pos, nb_kmers_in_block + this->k - 1, this->m);
 			copy_bytes(seq_data, block + this->mini_pos_bytes, seq_bytes_needed + data_bytes_needed);
 			commit_read(this->file, block_size);
 			this->remaining_blocks -= 1;
@@ -1606,10 +1692,12 @@ uint64_t Section_Minimizer::read_compacted_sequence_without_mini(uint8_t* seq_da
 	if (nb_kmers_bytes != 0) {
 		file->read(buff, this->nb_kmers_bytes);
 		load_big_endian(buff, this->nb_kmers_bytes, nb_kmers_in_block);
+		check_nb_kmers(this->file, nb_kmers_in_block, this->max);
 	}
 	// 2 - Read the minimizer position
 	file->read(buff, this->mini_pos_bytes);
 	load_big_endian(buff, this->mini_pos_bytes, mini_pos);
+	check_mini_pos(this->file, mini_pos, nb_kmers_in_block + this->k - 1, this->m);
 	// 3 - Read the sequence + data
 	size_t seq_size = nb_kmers_in_block + k - m - 1;
 	size_t seq_bytes_needed = bytes_from_bit_array(2, seq_size);
@@ -1651,6 +1739,7 @@ void Section_Minimizer::jump_sequence() {
 		file->read(buff, this->nb_kmers_bytes);
 		// 2 - Convert from big endian
 		load_big_endian(buff, this->nb_kmers_bytes, nb_kmers_in_block);
+		check_nb_kmers(this->file, nb_kmers_in_block, this->max);
 	}
 	// 3 - Determine the sequence size
 	size_t seq_size = nb_kmers_in_block + k - m - 1;
@@ -1903,6 +1992,9 @@ void Kff_reader::read_until_first_section_block() {
 			file->read(buff, 9);
 			uint64_t nb_entries = 0;
 			load_big_endian(buff + 1, 8, nb_entries);
+			// Entries of 9 bytes, then the position of the next index section (8 bytes)
+			if (nb_entries > (file->end_position - file->tellp()) / 9)
+				throw_format_error(file, file->tellp() - 9, "index section of " + to_string(nb_entries) + " entries, longer than the file");
 			file->jump(9 * nb_entries + 8);
 		} else {
 			this->current_section.reset(Block_section_reader::construct_section(file));

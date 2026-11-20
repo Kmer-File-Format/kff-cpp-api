@@ -560,7 +560,7 @@ private:
 	friend class Kff_file;
 	friend class Block_section_reader;
 
-	uint8_t nb_bytes_mini;
+	uint64_t nb_bytes_mini;
 	uint8_t mini_pos_bytes;
 	// Working space to insert/remove the minimizer (reused between blocks)
 	std::vector<uint8_t> nucleotide_buffer;
