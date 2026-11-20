@@ -163,6 +163,51 @@ TEST_CASE("reader: next_block returns whole blocks") {
 	CHECK(seq == nullptr);
 }
 
+TEST_CASE("reader: next_block returns the rest of a block started by next_kmer") {
+	TempDir dir;
+	const uint8_t encoding[4] = {2, 0, 3, 1};
+	for (bool indexed : {true, false}) {
+		std::string name = dir.file(indexed ? "mix_indexed.kff" : "mix.kff");
+		std::vector<Kmer> expected = write_mixed_file(name, encoding, indexed);
+		Kff_reader reader(name);
+		Random rnd(34);
+		size_t idx = 0;
+		Bytes seq_buffer, data_buffer;
+		while (reader.has_next()) {
+			const uint64_t k = reader.k;
+			const uint64_t data_size = reader.data_size;
+			if (rnd.between(0, 2) == 0) {
+				// Buffers sized for the variables of the section read (filled with garbage)
+				seq_buffer.assign((k + reader.max - 1 + 3) / 4, 0xFF);
+				data_buffer.assign(reader.max * data_size + 1, 0xFF);
+				uint8_t * seq = seq_buffer.data();
+				uint8_t * data = data_buffer.data();
+				const uint64_t nb_kmers = reader.next_block(seq, data);
+				CHECK(nb_kmers > 0);
+				const std::string sequence = decode(seq, k + nb_kmers - 1, encoding);
+				// The padding bits of the first byte are 0
+				const uint64_t padding = (4 - (k + nb_kmers - 1) % 4) % 4;
+				if (padding > 0)
+					CHECK_EQ(seq[0] >> (8 - 2 * padding), 0);
+				for (uint64_t i = 0; i < nb_kmers; i++, idx++) {
+					CHECK(idx < expected.size());
+					CHECK_EQ(sequence.substr(i, k), expected[idx].sequence);
+					CHECK_EQ(Bytes(data + i * data_size, data + (i + 1) * data_size), expected[idx].data);
+				}
+			} else {
+				uint8_t * kmer = nullptr;
+				uint8_t * data = nullptr;
+				CHECK(reader.next_kmer(kmer, data));
+				CHECK(idx < expected.size());
+				CHECK_EQ(decode(kmer, k, encoding), expected[idx].sequence);
+				CHECK_EQ(Bytes(data, data + data_size), expected[idx].data);
+				idx += 1;
+			}
+		}
+		CHECK_EQ(idx, expected.size());
+	}
+}
+
 TEST_CASE("reader: file without kmer") {
 	TempDir dir;
 	std::string name = dir.file("nokmer.kff");
