@@ -273,3 +273,29 @@ TEST_CASE("malformed: a minimizer longer than the file is not allocated") {
 	}
 	CHECK_THROWS_AS(Kff_reader reader(dir.file("huge_minimizer.kff")), kff::FormatError);
 }
+
+TEST_CASE("malformed: a reader that raised an error cannot be used anymore") {
+	TempDir dir;
+	// Two raw sections, the block of the second one is invalid
+	Crafted first = raw_file(3);
+	Crafted second = raw_file(200);
+	Bytes bytes(first.bytes.begin(), first.bytes.end() - 3);
+	const size_t second_start = bytes.size();
+	bytes += slice(second.bytes, header_bytes().size(), second.bytes.size());
+	bytes[second_start + (second.field - header_bytes().size())] = 201;
+	write_file(dir.file("second_invalid.kff"), bytes);
+
+	Kff_reader reader(dir.file("second_invalid.kff"));
+	uint8_t * kmer = nullptr;
+	uint8_t * data = nullptr;
+	for (int i = 0; i < 3; i++)
+		CHECK(reader.next_kmer(kmer, data));
+	CHECK_THROWS_AS(reader.next_kmer(kmer, data), kff::FormatError);
+	// The position in the file is unknown: the reader refuses to go on
+	CHECK_THROWS_AS(reader.next_kmer(kmer, data), kff::UsageError);
+	CHECK_THROWS_AS(reader.has_next(), kff::UsageError);
+	Bytes seq(100), block_data(300);
+	uint8_t * seq_ptr = seq.data();
+	uint8_t * data_ptr = block_data.data();
+	CHECK_THROWS_AS(reader.next_block(seq_ptr, data_ptr), kff::UsageError);
+}

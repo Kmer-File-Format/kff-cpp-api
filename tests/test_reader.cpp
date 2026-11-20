@@ -288,3 +288,55 @@ TEST_CASE("reader: next_block needs the arrays of the caller") {
 	uint8_t * no_data = nullptr;
 	CHECK(reader.next_block(sequence, no_data) > 0);
 }
+
+TEST_CASE("reader: variables of a file without block, as in version 1.1") {
+	TempDir dir;
+	std::string name = dir.file("variables_only.kff");
+	{
+		Kff_file file(name, "w");
+		Section_GV sgv(&file);
+		sgv.write_var("k", 13);
+		sgv.write_var("max", 40);
+		sgv.write_var("data_size", 2);
+		sgv.close();
+		file.close();
+	}
+	Kff_reader reader(name);
+	CHECK(!reader.has_next());
+	CHECK_EQ(reader.k, (uint64_t)13);
+	CHECK_EQ(reader.max, (uint64_t)40);
+	CHECK_EQ(reader.data_size, (uint64_t)2);
+}
+
+TEST_CASE("reader: a section of variables without data_size is read with data_size = 0") {
+	// The specification requires data_size; version 1.1 of the reader read these files so
+	TempDir dir;
+	Random rnd(35);
+	std::vector<Block> blocks;
+	for (int i = 0; i < 5; i++)
+		blocks.push_back(random_block(rnd, 5, rnd.between(1, 10), 0));
+	Bytes bytes = header_bytes();
+	bytes += variables_bytes({{"k", 5}, {"max", 10}});
+	bytes += raw_section_bytes(blocks, 5, 10);
+	bytes += Bytes{'K', 'F', 'F'};
+	write_file(dir.file("no_data_size.kff"), bytes);
+
+	Kff_reader reader(dir.file("no_data_size.kff"));
+	CHECK_EQ(reader.data_size, (uint64_t)0);
+	CHECK_EQ(reader.get_var("data_size"), (uint64_t)0);
+	uint8_t * kmer = nullptr;
+	uint8_t * data = nullptr;
+	size_t nb_kmers = 0;
+	for (const Block & block : blocks)
+		for (size_t i = 0; i + 5 <= block.sequence.size(); i++) {
+			CHECK(reader.next_kmer(kmer, data));
+			CHECK_EQ(decode(kmer, 5), block.sequence.substr(i, 5));
+			nb_kmers += 1;
+		}
+	CHECK(!reader.next_kmer(kmer, data));
+	CHECK(nb_kmers > 0);
+	// The low level API requires data_size
+	Kff_file file(dir.file("no_data_size.kff"), "r");
+	Section_GV sgv(&file);
+	CHECK_THROWS_AS(Section_Raw section(&file), kff::FormatError);
+}

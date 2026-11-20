@@ -27,7 +27,12 @@ code that handled the errors must be updated (see "Changed").
   `kff::UsageError` (they produced corrupted files).
 - The variables of a section of blocks are checked (k and max at least 1, m at most k, values
   below 2^60): `kff::FormatError` in reading mode, `kff::UsageError` in writing mode.
-- `Kff_reader` cannot be copied (two copies freed the same memory); it can be moved.
+- `Kff_reader` cannot be copied (two copies freed the same memory); it can be moved. After an
+  exception of `has_next()`, `next_kmer()` or `next_block()`, it cannot be used anymore (its
+  position in the file is unknown): these functions then throw `kff::UsageError`.
+- `Kff_reader` reads a 'v' section that declares `max` without `data_size` with `data_size = 0`,
+  as version 1.1 did by accident (the specification requires `data_size`); `k`, `max` and
+  `data_size` keep the values of 1.1, including for a file without block.
 - Positions and sizes are `uint64_t` and `int64_t` instead of `unsigned long` and `long` (same
   types on Linux; 32 bits on Windows, which limited the files to 4 GB).
 - The writing functions take `const uint8_t *` inputs; the strings are passed by const reference;
