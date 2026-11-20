@@ -10,7 +10,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
+#include <sstream>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -42,6 +44,20 @@ public:
 		fs::remove_all(path, ec);
 	}
 	std::string file(const std::string & name) const { return (path / name).string(); }
+};
+
+/** Captures what is written on std::cout and std::cerr during its life */
+class CapturedOutputs {
+public:
+	std::ostringstream out, err;
+	CapturedOutputs() : old_out(std::cout.rdbuf(out.rdbuf())), old_err(std::cerr.rdbuf(err.rdbuf())) {}
+	~CapturedOutputs() {
+		std::cout.rdbuf(old_out);
+		std::cerr.rdbuf(old_err);
+	}
+private:
+	std::streambuf * old_out;
+	std::streambuf * old_err;
 };
 
 inline Bytes read_file(const std::string & filename) {
