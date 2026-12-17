@@ -384,7 +384,13 @@ void Kff_file::close(bool write_buffer) {
 		}
 	}
 	else if (this->is_reader) {
-		// Release the read cache (the object can stay alive a long time, e.g. in merge)
+		// Close the file: Windows cannot delete an open file (discarded file deleted at the
+		// destruction), and the object can stay alive a long time (e.g. in merge). A new
+		// opening for reading opens it again.
+		if (this->fs.is_open())
+			this->fs.close();
+		this->fs.clear();
+		// Release the read cache
 		std::vector<uint8_t>().swap(this->read_cache);
 		this->read_cache_start = 0;
 		this->read_cache_size = 0;
