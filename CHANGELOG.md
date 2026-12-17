@@ -44,6 +44,8 @@ code that handled the errors must be updated (see "Changed").
   bytes are the same up to 2^56 (the bit counts differed from 2^49).
 
 ### Fixed
+- `Kff_file::close()` did not close a file opened for reading: it stayed open until the
+  destruction of the object, and on Windows a discarded file read again was not deleted.
 - `Kff_reader::next_kmer()` lost the kmers of the last block of a file without footer (all but
   its first kmer).
 - `Kff_reader::next_block()` after `next_kmer()` lost the rest of the current block and went on
