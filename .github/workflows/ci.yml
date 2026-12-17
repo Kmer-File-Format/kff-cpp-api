@@ -34,7 +34,7 @@ jobs:
             os: windows-latest
             cmake_options: -DKFF_BUILD_BENCHMARKS=OFF
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_options }}
       - name: Build
@@ -46,7 +46,7 @@ jobs:
     name: Warnings as errors (GCC)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-Wall -Wextra -Wpedantic -Werror"
       - run: cmake --build build --parallel 4
       - name: Header alone, C++11 to C++20
@@ -60,7 +60,7 @@ jobs:
     name: AddressSanitizer and UndefinedBehaviorSanitizer
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DKFF_BUILD_BENCHMARKS=OFF
           -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
@@ -71,7 +71,7 @@ jobs:
     name: Coverage of the library by the tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: pip install gcovr
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DKFF_BUILD_BENCHMARKS=OFF -DCMAKE_CXX_FLAGS="--coverage"
       - run: cmake --build build --parallel 4
