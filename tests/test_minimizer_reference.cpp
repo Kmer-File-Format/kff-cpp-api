@@ -1,7 +1,7 @@
 /**
  * Differential tests: the minimizer insertion (reading) and removal (writing)
  * of the library are compared to a verbatim copy of the original
- * implementation (kff-cpp-api 49dd236) on random inputs, including random
+ * implementation (kff-cpp-api 912284e) on random inputs, including random
  * bits in the padding of the inputs and canary bytes after the buffers.
  * The library must produce exactly the same bytes.
  */
