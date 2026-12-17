@@ -357,8 +357,8 @@ Two versions are defined in `kff_io.hpp`:
 - the version of the library (`KFF_API_VERSION_MAJOR`, `KFF_API_VERSION_MINOR`): CMake reads it
   there for the version of the project and of the CMake package.
 
-The files written by 1.2 are identical to those of 1.1. The code that uses 1.1 compiles with 1.2,
-but the errors are now exceptions of the namespace `kff` instead of calls to `exit()` and C strings
+The files written by 1.2 are identical to those of 1.1. The code that uses 1.1 compiles with 1.2
+(except on Windows if it used the type `uint`, no longer defined by `kff_io.hpp`), but the errors are now exceptions of the namespace `kff` instead of calls to `exit()` and C strings
 (`const char *`): the code that caught them must catch `kff::Error`. The classes expose their data
 members, so their layout can change between minor versions: the shared library is named after the
 major and minor versions (`libkff.so.1.2`). See [CHANGELOG.md](CHANGELOG.md).
