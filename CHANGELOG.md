@@ -3,7 +3,7 @@
 Versions of the library (kff-cpp-api). The version of the KFF format written in the files is 1.0
 in all of them. Format of this file: [Keep a Changelog](https://keepachangelog.com).
 
-## [1.2] - 2026-11-20
+## [1.2] - 2026-12-17
 
 The files written are identical to those of 1.1. The code that uses 1.1 compiles with 1.2; the
 code that handled the errors must be updated (see "Changed").
@@ -72,6 +72,9 @@ code that handled the errors must be updated (see "Changed").
   coverage.
 
 ### Removed
+- The type `uint`, which `kff_io.hpp` defined on Windows only (`unsigned long`). The library no
+  longer uses it: it is not standard C++, and macOS does not always define it, so 1.1 did not
+  build there (issue #25). Code that used it must use `unsigned` or a type of `<cstdint>`.
 - `main.cpp` and the `kff_example` program (see `examples/`).
 - Members never used: `Section::buffer`, `Section::active_buffer`, `Section::max_buffer_size`,
   `Kff_file::index_discovery_ended`, and the declaration of `Kff_file::read_size_metadata()`

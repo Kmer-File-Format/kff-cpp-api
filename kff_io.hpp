@@ -49,10 +49,8 @@
 #include <vector>
 
 #ifdef _WIN32
+// MSVC needs it for the keywords and, or and not.
 #include <iso646.h>
-// Name used by former versions of the library and kept for the code that uses it. Deprecated:
-// it will be removed in version 2.
-using uint = unsigned long;
 #endif
 
 
